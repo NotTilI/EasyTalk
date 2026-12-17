@@ -1,0 +1,7 @@
+# Statische C-Runtime unter Windows: die .exe läuft ohne separat installierte
+# Visual-C++-Laufzeitbibliotheken (eine einzige Datei).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

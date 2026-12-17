@@ -1,0 +1,61 @@
+[package]
+name = "easytalk"
+version = "1.0.0"
+edition = "2021"
+description = "Serverless peer-to-peer chat, voice calls, file sharing and screen sharing - friends, groups, end-to-end encrypted."
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/NotTilI/EasyTalk"
+keywords = ["p2p", "chat", "voice", "egui", "noise"]
+categories = ["network-programming", "gui"]
+default-run = "easytalk"
+
+[[bin]]
+name = "easytalk"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui = "0.31"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "fs"] }
+snow = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+cpal = "0.15"
+rand = "0.8"
+base64 = "0.22"
+bs58 = "0.5"
+parking_lot = "0.12"
+directories = "6"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+rfd = "0.15"
+igd-next = "0.15"
+if-addrs = "0.13"
+socket2 = { version = "0.5", features = ["all"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+ureq = { version = "2", features = ["json"] }
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_Globalization", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell"] }
+
+[target.'cfg(not(windows))'.dependencies]
+chacha20poly1305 = "0.10"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["randr"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2
