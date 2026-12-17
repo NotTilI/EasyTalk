@@ -123,11 +123,30 @@ pub fn check() -> Result<Option<Release>, String> {
     }
     Ok(Some(Release {
         version: format!("{}.{}.{}", new.0, new.1, new.2),
-        notes: rel.body.unwrap_or_default().chars().take(1200).collect::<String>().trim().to_string(),
+        notes: plain_notes(&rel.body.unwrap_or_default()),
         url: asset.browser_download_url.clone(),
         sha_url: sha.browser_download_url.clone(),
         size: asset.size,
     }))
+}
+
+/// Release-Notizen ohne Markdown-Zeichen (für die Anzeige als einfacher Text).
+fn plain_notes(md: &str) -> String {
+    let lines: Vec<String> = md
+        .lines()
+        .map(|l| {
+            let l = l.trim_end();
+            let l = l.trim_start_matches('#').trim_start();
+            let l = match l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")) {
+                Some(rest) => format!("• {rest}"),
+                None => l.to_string(),
+            };
+            l.replace("**", "").replace("__", "").replace('`', "")
+        })
+        .collect();
+    let text = lines.join("\n");
+    let text: String = text.chars().take(1200).collect();
+    text.trim().to_string()
 }
 
 fn parse_sha256(text: &str) -> Option<[u8; 32]> {
@@ -241,6 +260,12 @@ mod tests {
         assert!(parse_version("v1.2.3.4").is_none());
         assert!(parse_version("neu").is_none());
         assert!(parse_version("v1.10.0") > parse_version("v1.9.9"));
+    }
+
+    #[test]
+    fn notes_are_plain_text() {
+        let md = "### Features\n- **Bold** and `code`\n* item";
+        assert_eq!(plain_notes(md), "Features\n• Bold and code\n• item");
     }
 
     #[test]
