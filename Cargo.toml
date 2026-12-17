@@ -1,6 +1,6 @@
 [package]
 name = "easytalk"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Serverless peer-to-peer chat, voice calls, file sharing and screen sharing - friends, groups, end-to-end encrypted."
 license = "MIT"

@@ -727,7 +727,7 @@ impl App {
             let unread = chat.map(|c| c.unread).unwrap_or(0);
             paint_row_content(ui, rect, pal, |p, r| {
                 widgets::paint_avatar(p, r, tex, Self::presence(core, id), false, row_bg(selected, resp.hovered(), pal), pal);
-            }, &core.display_name(id), &preview, pal.text_faint, if unread > 0 { 40.0 } else { 12.0 });
+            }, &core.display_name(id), &preview, if unread > 0 { pal.text } else { pal.text_faint }, if unread > 0 { 40.0 } else { 12.0 });
             if unread > 0 {
                 widgets::paint_badge(ui.painter(), egui::pos2(rect.right() - 22.0, rect.center().y), unread, pal);
             }
@@ -1264,26 +1264,43 @@ impl App {
             .stick_to_bottom(true)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.add_space(14.0);
-                let who = match key {
-                    ChatKey::Direct(p) => core.display_name(&p),
-                    ChatKey::Group(g) => core
-                        .store
-                        .config
-                        .group(&g)
-                        .map(|g| if i18n::is_en() { format!("“{}”", g.name) } else { format!("„{}“", g.name) })
-                        .unwrap_or_default(),
+                // conversation start: large picture, name and a short line
+                ui.add_space(22.0);
+                let (title, who) = match key {
+                    ChatKey::Direct(p) => (core.display_name(&p), core.display_name(&p)),
+                    ChatKey::Group(g) => {
+                        let name = core.store.config.group(&g).map(|g| g.name.clone()).unwrap_or_default();
+                        let quoted = if i18n::is_en() { format!("“{name}”") } else { format!("„{name}“") };
+                        (name, quoted)
+                    }
                 };
                 ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(
-                        RichText::new(trf!("Hier beginnt deine Unterhaltung mit {who}.", "This is the start of your conversation with {who}."))
-                            .size(15.0)
-                            .strong()
-                            .color(pal.text),
-                    );
+                    ui.add_space(18.0);
+                    ui.vertical(|ui| {
+                        match key {
+                            ChatKey::Direct(p) => {
+                                let tex = self.peer_tex(&ctx, core, &p);
+                                widgets::avatar(ui, tex, 76.0, Presence::None, false, pal.bg_main, pal);
+                            }
+                            ChatKey::Group(g) => {
+                                let seed = u32::from_le_bytes([g.0[0], g.0[1], g.0[2], g.0[3]]);
+                                widgets::group_avatar(ui, &title, seed, 76.0, pal);
+                            }
+                        }
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(&title).size(24.0).strong().color(pal.text));
+                        ui.label(
+                            RichText::new(trf!("Hier beginnt deine Unterhaltung mit {who}.", "This is the start of your conversation with {who}."))
+                                .size(13.5)
+                                .color(pal.text_weak),
+                        );
+                    });
                 });
-                ui.add_space(10.0);
+                ui.add_space(14.0);
+                let line_y = ui.cursor().top();
+                let full = ui.max_rect();
+                ui.painter().hline((full.left() + 16.0)..=(full.right() - 16.0), line_y, egui::Stroke::new(1.0_f32, pal.border));
+                ui.add_space(6.0);
                 let mut prev_from: Option<Option<PeerId>> = None;
                 for m in msgs {
                     if m.status == MsgStatus::System {
@@ -1301,7 +1318,9 @@ impl App {
                     if header {
                         ui.add_space(8.0);
                     }
-                    ui.horizontal_top(|ui| {
+                    // background slot: filled in after the row when the pointer is over it
+                    let bg = ui.painter().add(egui::Shape::Noop);
+                    let row = ui.horizontal_top(|ui| {
                         ui.add_space(10.0);
                         if header {
                             let tex = match m.from {
@@ -1310,7 +1329,8 @@ impl App {
                             };
                             widgets::avatar(ui, tex, 38.0, Presence::None, false, pal.bg_main, pal);
                         } else {
-                            ui.add_space(38.0);
+                            // same width and spacing as the avatar, so follow-up lines align
+                            ui.allocate_exact_size(vec2(38.0, 1.0), Sense::hover());
                         }
                         ui.add_space(4.0);
                         ui.vertical(|ui| {
@@ -1320,7 +1340,7 @@ impl App {
                                 ui.horizontal(|ui| {
                                     let name = m.from.map(|p| core.display_name(&p)).unwrap_or_default();
                                     let col = if mine { pal.accent } else { pal.text };
-                                    ui.label(RichText::new(name).strong().color(col));
+                                    ui.label(RichText::new(name).size(15.0).strong().color(col));
                                     ui.label(RichText::new(&m.time).size(11.5).color(pal.text_faint));
                                 });
                             }
@@ -1347,6 +1367,21 @@ impl App {
                             }
                         });
                     });
+                    let full = ui.max_rect();
+                    let r = Rect::from_x_y_ranges(full.x_range(), row.response.rect.y_range()).expand2(vec2(0.0, 2.0));
+                    if ui.rect_contains_pointer(r) {
+                        ui.painter().set(bg, egui::epaint::RectShape::filled(r.shrink2(vec2(4.0, 0.0)), 6, pal.bg_hover.gamma_multiply(0.7)));
+                        if !header {
+                            // follow-up line: show the time in the empty avatar column
+                            ui.painter().text(
+                                egui::pos2(r.left() + 29.0, row.response.rect.top() + 9.0),
+                                Align2::CENTER_CENTER,
+                                &m.time,
+                                FontId::proportional(10.5),
+                                pal.text_faint,
+                            );
+                        }
+                    }
                 }
                 ui.add_space(10.0);
             });
@@ -1491,7 +1526,15 @@ impl App {
             }
         };
         let text = self.composer.entry(key).or_default();
-        Frame::NONE.fill(pal.bg_input).corner_radius(10).inner_margin(Margin { left: 14, right: 6, top: 8, bottom: 8 }).show(ui, |ui| {
+        // a subtle accent outline while the input has the focus
+        let focused = ui.memory(|m| m.has_focus(Id::new(("composer", format!("{key:?}")))));
+        let outline = if focused { pal.accent.gamma_multiply(0.7) } else { Color32::TRANSPARENT };
+        Frame::NONE
+            .fill(pal.bg_input)
+            .stroke(egui::Stroke::new(1.0_f32, outline))
+            .corner_radius(12)
+            .inner_margin(Margin { left: 10, right: 6, top: 7, bottom: 7 })
+            .show(ui, |ui| {
             ui.add_enabled_ui(enabled, |ui| {
                 ui.horizontal(|ui| {
                     let clip = icons::button(ui, Icon::Paperclip, 32.0, pal.text_weak, pal.bg_hover, tr!("Datei oder Bild senden", "Send file or image"));

@@ -154,10 +154,19 @@ pub struct Store {
 
 impl Store {
     pub fn load(dir: &Path) -> Self {
-        let config = std::fs::read_to_string(dir.join("config.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let path = dir.join("config.json");
+        let config = match std::fs::read_to_string(&path) {
+            // a byte order mark (e.g. after editing with Notepad) is not an error
+            Ok(s) => match serde_json::from_str(s.trim_start_matches('\u{feff}')) {
+                Ok(c) => c,
+                Err(_) => {
+                    // keep the unreadable file instead of overwriting friends and groups later
+                    let _ = std::fs::copy(&path, dir.join("config.broken.json"));
+                    Config::default()
+                }
+            },
+            Err(_) => Config::default(),
+        };
         let avatar = std::fs::read(dir.join("avatar.png")).ok();
         Self { dir: dir.to_path_buf(), config, avatar }
     }
@@ -207,3 +216,23 @@ pub fn prepare_avatar(path: &Path) -> Result<Vec<u8>, String> {
     Err(crate::tr!("Bild ist zu groß", "Image is too large").into())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_with_bom_loads_and_broken_config_is_kept() {
+        let dir = std::env::temp_dir().join(format!("easytalk-store-{}", rand::random::<u32>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = Config { name: "Anna".into(), ..Default::default() };
+        let json = serde_json::to_string(&cfg).unwrap();
+        std::fs::write(dir.join("config.json"), format!("\u{feff}{json}")).unwrap();
+        assert_eq!(Store::load(&dir).config.name, "Anna", "a byte order mark must not reset the settings");
+
+        std::fs::write(dir.join("config.json"), "{ broken").unwrap();
+        assert_eq!(Store::load(&dir).config.name, "");
+        assert!(dir.join("config.broken.json").exists(), "the unreadable file is kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
