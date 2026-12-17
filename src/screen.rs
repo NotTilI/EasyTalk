@@ -1,8 +1,8 @@
-//! Bildschirmübertragung: Aufnahme (Windows: GDI, Linux: X11), Verkleinern,
-//! JPEG-Kodierung – und Dekodieren empfangener Bilder in einem eigenen Thread.
+//! Screen sharing: capture (Windows: GDI, Linux: X11), downscaling,
+//! JPEG encoding – and decoding received frames in a separate thread.
 //!
-//! Alles läuft außerhalb des UI-Threads; die Oberfläche holt sich nur das jeweils
-//! neueste fertige Bild ab.
+//! Everything runs outside the UI thread; the UI only picks up the newest
+//! finished frame.
 
 use crate::identity::PeerId;
 use crate::proto::MAX_SCREEN_FRAME;
@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub type FrameSink = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
-/// Größte Kantenlänge eines empfangenen Bildes (Schutz vor Speicher-Bomben).
+/// Largest edge length of a received frame (protection against memory bombs).
 const MAX_DIM: u32 = 8192;
-/// Wie oft die eigene Vorschau aktualisiert wird.
+/// How often the own preview is updated.
 const PREVIEW_EVERY: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
@@ -35,7 +35,7 @@ pub enum Quality {
 impl Quality {
     pub const ALL: [Quality; 4] = [Quality::Low, Quality::Medium, Quality::High, Quality::Source];
 
-    /// Höchste Bildhöhe (Seitenverhältnis bleibt erhalten).
+    /// Maximum frame height (the aspect ratio is kept).
     pub fn max_height(self) -> Option<u32> {
         match self {
             Quality::Low => Some(720),
@@ -84,7 +84,7 @@ impl Monitor {
     }
 }
 
-/// Ausgabegröße für eine Quelle bei gewählter Qualität.
+/// Output size for a source at the chosen quality.
 pub fn target_size(w: u32, h: u32, q: Quality) -> (u32, u32) {
     match q.max_height() {
         Some(max) if h > max => {
@@ -95,7 +95,7 @@ pub fn target_size(w: u32, h: u32, q: Quality) -> (u32, u32) {
     }
 }
 
-/// Fertig dekodiertes Bild (RGBA).
+/// Fully decoded frame (RGBA).
 pub struct Frame {
     pub width: usize,
     pub height: usize,
@@ -108,16 +108,16 @@ struct Capture {
 }
 
 pub struct ScreenShared {
-    /// Bilder anderer – nur für erwartete Sender (`expect`).
+    /// Other people's frames – only for expected senders (`expect`).
     remote: Mutex<HashMap<PeerId, Option<Frame>>>,
-    /// Vorschau des eigenen Bildschirms.
+    /// Preview of our own screen.
     local: Mutex<Option<Frame>>,
     decoder: SyncSender<(PeerId, Vec<u8>)>,
     version: AtomicU64,
     capture: Mutex<Option<Capture>>,
-    /// Wie viele gerade zuschauen (0 = nichts kodieren und senden).
+    /// How many are watching right now (0 = encode and send nothing).
     pub viewers: AtomicU32,
-    /// Gemessene Bilder pro Sekunde (eigene Übertragung).
+    /// Measured frames per second (own stream).
     pub fps: AtomicU32,
     pub error: Mutex<Option<String>>,
     wake: Wake,
@@ -158,12 +158,12 @@ impl ScreenShared {
         shared
     }
 
-    /// Ab jetzt Bilder von `peer` annehmen.
+    /// Accept frames from `peer` from now on.
     pub fn expect(&self, peer: PeerId) {
         self.remote.lock().entry(peer).or_insert(None);
     }
 
-    /// Bilder von `peer` verwerfen (Übertragung beendet).
+    /// Drop frames from `peer` (stream ended).
     pub fn forget(&self, peer: &PeerId) {
         self.remote.lock().remove(peer);
     }
@@ -172,7 +172,7 @@ impl ScreenShared {
         self.remote.lock().clear();
     }
 
-    /// Empfangenes JPEG zum Dekodieren einreihen (bei Stau verwerfen).
+    /// Queue a received JPEG for decoding (dropped when congested).
     pub fn push_remote(&self, peer: PeerId, jpeg: Vec<u8>) {
         if jpeg.len() > MAX_SCREEN_FRAME || !self.remote.lock().contains_key(&peer) {
             return;
@@ -180,7 +180,7 @@ impl ScreenShared {
         let _ = self.decoder.try_send((peer, jpeg));
     }
 
-    /// Ruft `f` mit dem neuesten Bild von `peer` auf, falls es neuer als `seen` ist.
+    /// Calls `f` with the newest frame from `peer` if it is newer than `seen`.
     pub fn with_remote<R>(&self, peer: &PeerId, seen: u64, f: impl FnOnce(&Frame) -> R) -> Option<R> {
         let remote = self.remote.lock();
         match remote.get(peer) {
@@ -201,7 +201,7 @@ impl ScreenShared {
         self.capture.lock().is_some()
     }
 
-    /// Startet die Aufnahme. `sink` bekommt jedes fertige JPEG.
+    /// Starts capturing. `sink` receives every finished JPEG.
     pub fn start_capture(self: &Arc<Self>, monitor: Monitor, quality: Quality, fps: u8, sink: FrameSink) {
         self.stop_capture();
         *self.error.lock() = None;
@@ -229,8 +229,8 @@ impl ScreenShared {
     }
 }
 
-/// Aufnahme und Kodierung laufen in zwei Threads gleichzeitig: Während ein Bild
-/// als JPEG kodiert wird, wird schon das nächste aufgenommen.
+/// Capture and encoding run in two threads at the same time: while one frame
+/// is encoded as JPEG, the next one is already being captured.
 fn capture_loop(shared: &Arc<ScreenShared>, stop: &AtomicBool, monitor: &Monitor, quality: Quality, fps: u8, sink: &FrameSink) -> Result<(), String> {
     let mut cap = platform::Capturer::new(monitor)?;
     let interval = Duration::from_secs_f64(1.0 / fps as f64);
@@ -248,7 +248,7 @@ fn capture_loop(shared: &Arc<ScreenShared>, stop: &AtomicBool, monitor: &Monitor
     while !stop.load(Ordering::Relaxed) {
         let t0 = Instant::now();
         let (w, h, bgra) = cap.grab()?;
-        // Puffer wiederverwenden, den der Kodierer zurückgegeben hat
+        // reuse the buffer returned by the encoder
         let mut scaled = back_rx.try_recv().unwrap_or_default();
         let (fw, fh) = if (tw, th) == (w as u32, h as u32) {
             scaled.clear();
@@ -287,7 +287,7 @@ fn encode_loop(
             let enc = jpeg_encoder::Encoder::new(&mut jpeg, q);
             if enc.encode(&scaled, fw as u16, fh as u16, jpeg_encoder::ColorType::Bgra).is_ok() {
                 if jpeg.len() > MAX_SCREEN_FRAME * 9 / 10 {
-                    // zu groß: Qualität senken
+                    // too large: lower the quality
                     q = q.saturating_sub(8).max(30);
                 } else {
                     sink(jpeg.clone());
@@ -315,8 +315,8 @@ fn encode_loop(
     }
 }
 
-/// Verkleinert BGRA-Pixel per Mittelwert über die Quellfläche (gut lesbarer Text),
-/// verteilt auf mehrere Threads.
+/// Downscales BGRA pixels by averaging over the source area (keeps text readable),
+/// spread over several threads.
 pub fn downscale(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize, dst: &mut Vec<u8>) {
     dst.clear();
     dst.resize(dw * dh * 4, 0);
@@ -363,7 +363,7 @@ pub fn downscale(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize, dst: &m
     });
 }
 
-/// Dekodiert ein JPEG mit festen Grenzen (keine riesigen Bilder).
+/// Decodes a JPEG with fixed limits (no huge images).
 pub fn decode_jpeg(jpeg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     use image::ImageDecoder;
     let mut dec = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(jpeg)).ok()?;
@@ -438,7 +438,7 @@ mod platform {
         buf: Vec<u8>,
     }
 
-    // Die GDI-Handles werden nur im Aufnahme-Thread benutzt.
+    // The GDI handles are only used in the capture thread.
     unsafe impl Send for Capturer {}
 
     impl Capturer {
@@ -474,7 +474,7 @@ mod platform {
             }
         }
 
-        /// Nimmt den Bildschirm auf (BGRA, oben links beginnend), inkl. Mauszeiger.
+        /// Captures the screen (BGRA, starting top left), including the mouse pointer.
         pub fn grab(&mut self) -> Result<(usize, usize, &[u8]), String> {
             unsafe {
                 let old = SelectObject(self.mem, self.bmp as HGDIOBJ);
@@ -484,7 +484,7 @@ mod platform {
                 }
                 SelectObject(self.mem, old);
                 if !ok {
-                    // z. B. während der Sperrbildschirm aktiv ist – schwarzes Bild statt Abbruch
+                    // e.g. while the lock screen is active – black frame instead of aborting
                     self.buf.fill(0);
                     return Ok((self.w, self.h, &self.buf));
                 }
@@ -613,7 +613,7 @@ mod platform {
                 .map_err(|_| fail())?
                 .reply()
                 .map_err(|_| fail())?;
-            // 24/32 Bit Farbtiefe: 4 Bytes pro Pixel (BGRX)
+            // 24/32 bit color depth: 4 bytes per pixel (BGRX)
             if img.data.len() < w * h * 4 {
                 return Err(tr!("Farbtiefe des Bildschirms wird nicht unterstützt", "Screen color depth is not supported").into());
             }
@@ -624,7 +624,7 @@ mod platform {
     }
 }
 
-// ---------------------------------------------------------------- andere Systeme
+// ---------------------------------------------------------------- other systems
 
 #[cfg(not(any(windows, target_os = "linux")))]
 mod platform {
@@ -650,7 +650,7 @@ mod platform {
 mod tests {
     use super::*;
 
-    /// Messung: `cargo test --release screen_speed -- --ignored --nocapture`
+    /// Benchmark: `cargo test --release screen_speed -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn screen_speed() {
@@ -683,7 +683,7 @@ mod tests {
             }
             let ms = |s: f64| s / n as f64 * 1000.0;
             println!(
-                "{:?} {}x{} -> {}x{}: Aufnahme {:.1} ms, Verkleinern {:.1} ms, JPEG {:.1} ms, {} KB/Bild, max ~{:.0} FPS",
+                "{:?} {}x{} -> {}x{}: capture {:.1} ms, downscale {:.1} ms, JPEG {:.1} ms, {} KB/frame, max ~{:.0} FPS",
                 q,
                 m.width,
                 m.height,
@@ -708,7 +708,7 @@ mod tests {
 
     #[test]
     fn downscale_averages() {
-        // 4x2 Pixel -> 2x1: jeweils Mittelwert aus 2x2
+        // 4x2 pixels -> 2x1: average of 2x2 each
         let mut src = Vec::new();
         for v in [0u8, 100, 200, 40, 20, 60, 80, 120] {
             src.extend_from_slice(&[v, v, v, 255]);
@@ -724,8 +724,8 @@ mod tests {
         let bgra: Vec<u8> = (0..w * h).flat_map(|i| [(i % 256) as u8, 80, 160, 255]).collect();
         let mut out = Vec::new();
         jpeg_encoder::Encoder::new(&mut out, 80).encode(&bgra, w as u16, h as u16, jpeg_encoder::ColorType::Bgra).unwrap();
-        let (dw, dh, rgba) = decode_jpeg(&out).expect("dekodierbar");
+        let (dw, dh, rgba) = decode_jpeg(&out).expect("decodable");
         assert_eq!((dw, dh, rgba.len()), (w, h, w * h * 4));
-        assert!(decode_jpeg(b"kein jpeg").is_none());
+        assert!(decode_jpeg(b"not a jpeg").is_none());
     }
 }

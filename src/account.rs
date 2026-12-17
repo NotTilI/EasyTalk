@@ -1,18 +1,18 @@
-//! Ein Konto pro PC.
+//! One account per PC.
 //!
-//! * Die Daten liegen rechnerweit (Windows: `%ProgramData%\EasyTalk`), nicht pro
-//!   Benutzerkonto. Es gibt also genau eine Identität pro PC.
-//! * Es läuft immer nur eine Instanz (Sperrdatei). Ein zweiter Start holt das
-//!   vorhandene Fenster nach vorne.
-//! * Der private Schlüssel wird an den PC gebunden verschlüsselt (Windows: DPAPI
-//!   im Maschinen-Kontext, Linux: Schlüssel aus `/etc/machine-id`). Eine kopierte
-//!   `identity.json` ist auf einem anderen PC wertlos.
+//! * The data is stored machine-wide (Windows: `%ProgramData%\EasyTalk`), not per
+//!   user account. So there is exactly one identity per PC.
+//! * Only one instance runs at a time (lock file). Starting it again brings the
+//!   existing window to the front.
+//! * The private key is encrypted and bound to the PC (Windows: DPAPI
+//!   in machine scope, Linux: key derived from `/etc/machine-id`). A copied
+//!   `identity.json` is worthless on another PC.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-/// Datenverzeichnis. `profile` gibt es nur in Debug-Builds (zum Testen mehrerer
-/// Instanzen auf einem Rechner).
+/// Data directory. `profile` only exists in debug builds (for testing several
+/// instances on one machine).
 pub fn data_dir(profile: Option<&str>) -> PathBuf {
     let base = base_dir();
     match profile {
@@ -32,15 +32,15 @@ fn base_dir() -> PathBuf {
 
 #[cfg(not(windows))]
 fn base_dir() -> PathBuf {
-    // Ohne Installer/Root-Rechte gibt es unter Linux keinen rechnerweit
-    // beschreibbaren Ort – hier liegt das Konto im Benutzerverzeichnis.
+    // Without an installer/root rights there is no machine-wide writable place
+    // on Linux – here the account lives in the user's home directory.
     directories::ProjectDirs::from("", "", "EasyTalk")
         .map(|d| d.data_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from("easytalk-data"))
 }
 
-/// Legt das Datenverzeichnis an. Unter Windows bekommt es Rechte für alle
-/// angemeldeten Benutzer des PCs (es ist das Konto des PCs).
+/// Creates the data directory. On Windows it gets permissions for all
+/// signed-in users of the PC (it is the PC's account).
 pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
     if dir.exists() {
         return Ok(());
@@ -59,9 +59,9 @@ pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
-/// Frühere Versionen speicherten pro Benutzer (`%APPDATA%\EasyTalk\data`).
-/// Vorhandene Daten werden einmalig übernommen; der alte, unverschlüsselte
-/// Schlüssel wird danach gelöscht.
+/// Earlier versions stored data per user (`%APPDATA%\EasyTalk\data`).
+/// Existing data is taken over once; the old, unencrypted
+/// key is deleted afterwards.
 pub fn migrate_legacy(dir: &Path) {
     #[cfg(windows)]
     {
@@ -83,13 +83,13 @@ pub fn migrate_legacy(dir: &Path) {
     let _ = dir;
 }
 
-/// Hält die Sperre, solange der Wert lebt. `None` = EasyTalk läuft bereits.
+/// Holds the lock as long as the value lives. `None` = EasyTalk is already running.
 pub fn single_instance(dir: &Path) -> Option<File> {
     #[cfg(windows)]
     let path = dir.join("instance.lock");
     #[cfg(not(windows))]
     let path = {
-        // rechnerweit, damit auch ein zweiter Benutzer keine zweite Instanz startet
+        // machine-wide, so a second user can't start a second instance either
         let tag: String = dir.to_string_lossy().bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)).to_string();
         let shared = std::env::temp_dir().join("easytalk.lock");
         if dir == base_dir() {
@@ -102,7 +102,7 @@ pub fn single_instance(dir: &Path) -> Option<File> {
     match file.try_lock() {
         Ok(()) => Some(file),
         Err(std::fs::TryLockError::WouldBlock) => None,
-        // Sperren nicht unterstützt (z. B. exotisches Dateisystem) – trotzdem starten
+        // locking not supported (e.g. exotic file system) – start anyway
         Err(std::fs::TryLockError::Error(_)) => Some(file),
     }
 }
@@ -118,8 +118,8 @@ fn open_lock_file(path: &Path) -> Option<File> {
     opts.open(path).or_else(|_| File::open(path)).ok()
 }
 
-/// Holt das Fenster der bereits laufenden Instanz nach vorne.
-/// Gibt `false` zurück, wenn es nicht gefunden wurde.
+/// Brings the window of the already running instance to the front.
+/// Returns `false` if it was not found.
 pub fn focus_existing_window() -> bool {
     #[cfg(windows)]
     {
@@ -131,9 +131,9 @@ pub fn focus_existing_window() -> bool {
     }
 }
 
-// ---------------------------------------------------------------- Bindung an den PC
+// ---------------------------------------------------------------- binding to the PC
 
-/// Kennung des Verfahrens, mit dem der Schlüssel gebunden ist.
+/// Identifier of the method the key is bound with.
 #[cfg(windows)]
 pub const BINDING: &str = "dpapi-machine";
 #[cfg(not(windows))]
@@ -141,7 +141,7 @@ pub const BINDING: &str = "machine-id";
 
 const ENTROPY: &[u8] = b"EasyTalk identity v2";
 
-/// Verschlüsselt den privaten Schlüssel so, dass ihn nur dieser PC entschlüsseln kann.
+/// Encrypts the private key so that only this PC can decrypt it.
 pub fn seal(secret: &[u8]) -> Option<Vec<u8>> {
     #[cfg(windows)]
     {
@@ -235,8 +235,8 @@ mod win {
         (ok != 0).then(|| take_blob(out))
     }
 
-    /// Ordner, in dem alle angemeldeten Benutzer (AU), SYSTEM und Administratoren
-    /// volle Rechte haben – vererbt an alle Dateien darin.
+    /// Folder in which all signed-in users (AU), SYSTEM and administrators
+    /// have full access – inherited by all files in it.
     pub fn create_shared_dir(dir: &Path) -> bool {
         let sddl = wide(std::ffi::OsStr::new("D:(A;OICI;FA;;;AU)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
         let mut sd: PSECURITY_DESCRIPTOR = null_mut();
@@ -252,7 +252,7 @@ mod win {
     }
 
     pub fn focus_window(title: &str) -> bool {
-        // winit registriert seine Fenster unter der Klasse "Window Class"
+        // winit registers its windows under the class "Window Class"
         let class = wide(std::ffi::OsStr::new("Window Class"));
         let title = wide(std::ffi::OsStr::new(title));
         unsafe {
@@ -274,12 +274,12 @@ mod tests {
     #[test]
     fn seal_roundtrip_and_tamper() {
         let secret = [7u8; 32];
-        let sealed = super::seal(&secret).expect("versiegeln");
+        let sealed = super::seal(&secret).expect("seal");
         assert_ne!(&sealed[..], &secret[..]);
         assert_eq!(super::unseal(&sealed).as_deref(), Some(&secret[..]));
         let mut bad = sealed.clone();
         let n = bad.len();
         bad[n / 2] ^= 0x55;
-        assert!(super::unseal(&bad).is_none(), "manipulierte Daten dürfen nicht entschlüsselt werden");
+        assert!(super::unseal(&bad).is_none(), "tampered data must not be decrypted");
     }
 }

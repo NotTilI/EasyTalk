@@ -1,20 +1,20 @@
-//! Peer-to-Peer-Netzwerk ganz ohne Server.
+//! Peer-to-peer networking without any server.
 //!
-//! * Jede Verbindung ist mit dem Noise-Protokoll (`Noise_XX_25519_ChaChaPoly_BLAKE2s`)
-//!   abgesichert: beidseitige Authentifizierung über die öffentlichen Schlüssel und
-//!   Ende-zu-Ende-Verschlüsselung aller Nachrichten und Audiodaten.
-//! * Freunde werden periodisch angewählt; steht die Verbindung, ist die Person
-//!   "erreichbar".
+//! * Every connection is secured with the Noise protocol (`Noise_XX_25519_ChaChaPoly_BLAKE2s`):
+//!   mutual authentication via the public keys and
+//!   end-to-end encryption of all messages and audio.
+//! * Friends are dialed periodically; once the connection stands, the person is
+//!   "available".
 //!
-//! Wege zueinander – alle ohne zentrale Server:
-//! 1. **Direkt**: LAN (UDP-Broadcast), UPnP-Portfreigabe am Router, IPv6, feste Adresse.
-//! 2. **Über einen gemeinsamen Freund**: Erreichen sich zwei Freunde nicht direkt,
-//!    leitet ein Dritter, mit dem beide verbunden sind, die Verbindung weiter. Darin
-//!    läuft eine eigene Noise-Sitzung – der Vermittler sieht nur verschlüsselte Bytes.
-//! 3. **Hole-Punching**: Über die weitergeleitete Verbindung verabreden beide einen
-//!    gleichzeitigen direkten Verbindungsaufbau (TCP Simultaneous Open) von ihrem
-//!    festen Port aus. Klappt das, wechseln sie auf die direkte Verbindung.
-//!    Die eigene öffentliche Adresse lernt jeder von seinen Freunden (`seen` im Hello).
+//! Ways to reach each other – none of them needs a central server:
+//! 1. **Direct**: LAN (UDP broadcast), UPnP port mapping on the router, IPv6, fixed address.
+//! 2. **Through a mutual friend**: if two friends can't reach each other directly,
+//!    a third person connected to both relays the connection. Inside runs a
+//!    separate Noise session – the relay only sees encrypted bytes.
+//! 3. **Hole punching**: over the relayed connection both sides agree on a
+//!    simultaneous direct connection attempt (TCP simultaneous open) from their
+//!    fixed port. If it works, they switch to the direct connection.
+//!    Everyone learns their own public address from their friends (`seen` in Hello).
 
 use crate::audio::AudioShared;
 use crate::identity::{Identity, PeerId};
@@ -41,18 +41,18 @@ pub const DEFAULT_PORT: u16 = 47800;
 const LAN_PORT: u16 = 47799;
 const LAN_MAGIC: &[u8; 5] = b"ETLK2";
 const CHUNK: usize = 60_000;
-/// Größte Anwendungsnachricht (ein Bild der Bildschirmübertragung passt hinein).
+/// Largest application message (a screen sharing frame fits in).
 const MAX_MESSAGE: usize = 4 << 20;
-/// Warteschlangen pro Verbindung. Steuer-Nachrichten: läuft sie voll, liest die
-/// Gegenseite nicht mehr – die Verbindung wird getrennt (kein unbegrenzter Speicher).
+/// Queues per connection. Control messages: if the queue fills up, the other side
+/// no longer reads – the connection is dropped (no unbounded memory).
 const CTRL_QUEUE: usize = 2048;
 const AUDIO_QUEUE: usize = 16;
-/// Video: höchstens zwei Bilder im Puffer, sonst werden Bilder ausgelassen.
+/// Video: at most two frames buffered, otherwise frames are skipped.
 const VIDEO_QUEUE: usize = 2;
-/// Dateien und Weiterleitungen: Sender warten, bis wieder Platz ist (Drosselung).
+/// Files and relaying: senders wait until there is room again (throttling).
 const BULK_QUEUE: usize = 32;
 const CIRCUIT_QUEUE: usize = 64;
-/// So lange darf ein Empfänger stocken, bevor eine Übertragung abbricht.
+/// How long a receiver may stall before a transfer is aborted.
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 const PROGRESS_EVERY: Duration = Duration::from_millis(200);
 const NOISE_MAX: usize = 65_535;
@@ -60,16 +60,16 @@ const PING_EVERY: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(40);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const STRANGER_GRACE: Duration = Duration::from_secs(90);
-/// Kollidieren zwei gleichzeitige Verbindungsaufbauten innerhalb dieses
-/// Fensters, entscheidet eine feste Regel; danach gewinnt die neuere Verbindung.
+/// If two simultaneous connection attempts collide within this window, a fixed
+/// rule decides; afterwards the newer connection wins.
 const COLLISION_WINDOW: Duration = Duration::from_secs(10);
-/// Höchstzahl gleichzeitig vermittelter Verbindungen (Schutz vor Missbrauch).
+/// Maximum number of relayed connections at the same time (abuse protection).
 const MAX_RELAYS: usize = 64;
-/// Über wie viele Freunde hinweg eine Code-Suche weitergegeben wird.
+/// Across how many friends a code search is passed on.
 const FIND_TTL: u8 = 3;
-/// Höchstzahl gleichzeitig gemerkter Suchen (Schutz vor Überflutung).
+/// Maximum number of remembered searches (flood protection).
 const MAX_FINDS: usize = 256;
-/// Wie oft eine weitergeleitete Verbindung versucht, auf direkt umzusteigen.
+/// How often a relayed connection tries to switch to direct.
 const PUNCH_EVERY: Duration = Duration::from_secs(90);
 
 macro_rules! dlog {
@@ -92,23 +92,23 @@ pub struct HelloInfo {
 
 pub enum NetCmd {
     SetProfile { name: String, avatar: Option<Vec<u8>> },
-    /// Wen wir aktiv anwählen (mit Adressen) und wen wir zusätzlich verbunden lassen.
+    /// Whom we actively dial (with addresses) and whom we additionally keep connected.
     SetContacts { dial: Vec<(PeerId, Vec<String>)>, keep: Vec<PeerId> },
     DialNow(PeerId, Vec<String>),
     Send(PeerId, Wire),
     Disconnect(PeerId),
-    /// Aktiver Anruf: an diese Teilnehmer gehen unsere Audiopakete.
+    /// Active call: our audio packets go to these participants.
     SetCall(Option<(u64, Vec<PeerId>)>),
     AudioFrame(Vec<u8>),
-    /// Nach einem kurzen Code suchen (im LAN und über Freunde).
+    /// Search for a short code (on the LAN and through friends).
     Find { query: u64, code: u64 },
-    /// Datei an `peer` übertragen (nachdem er das Angebot angenommen hat).
+    /// Send a file to `peer` (after they accepted the offer).
     SendFile { peer: PeerId, file_id: u64, source: FileSource },
-    /// Wir nehmen eine angebotene Datei an und speichern sie hier.
+    /// We accept an offered file and store it here.
     ReceiveFile { peer: PeerId, file_id: u64, size: u64, dest: FileDest },
-    /// Laufende Übertragung (in beide Richtungen) abbrechen, ohne Meldung.
+    /// Abort a running transfer (in either direction) without a notification.
     CancelFile { peer: PeerId, file_id: u64 },
-    /// Eigene Bildschirmübertragung: an diese Zuschauer gehen die Bilder.
+    /// Own screen sharing: frames go to these viewers.
     SetScreenViewers(Option<(u64, Vec<PeerId>)>),
     ScreenFrame(Vec<u8>),
     Shutdown,
@@ -121,26 +121,26 @@ pub enum FileSource {
 }
 
 pub enum FileDest {
-    /// Zieldatei; geschrieben wird in "<Ziel>.part", umbenannt erst nach geprüftem Ende.
+    /// Target file; data is written to "<target>.part" and renamed only after the verified end.
     Path(PathBuf),
-    /// Im Speicher (Bilder für die Anzeige im Chat).
+    /// In memory (images shown in the chat).
     Memory,
 }
 
 pub enum NetEvent {
     Listening { port: u16 },
     OwnAddrs(Vec<String>),
-    /// `via`: Verbindung läuft über diesen gemeinsamen Freund (sonst direkt).
+    /// `via`: the connection runs through this mutual friend (otherwise direct).
     Connected { peer: PeerId, hello: HelloInfo, observed: Option<String>, via: Option<PeerId> },
     Disconnected { peer: PeerId },
     Message { peer: PeerId, msg: Wire },
     Status(String),
-    /// Antwort auf eine Code-Suche.
+    /// Answer to a code search.
     Found { query: u64, id: PeerId, name: String, addrs: Vec<String> },
-    /// Jemand hat sich mit UNSEREM Schlüssel angemeldet – die Identität ist kopiert worden.
+    /// Someone logged in with OUR key – the identity has been copied.
     IdentityConflict,
     FileProgress { peer: PeerId, file_id: u64, outgoing: bool, bytes: u64 },
-    /// Übertragung beendet. Eingehend in den Speicher: `Ok(Some(daten))`.
+    /// Transfer finished. Incoming into memory: `Ok(Some(data))`.
     FileFinished { peer: PeerId, file_id: u64, outgoing: bool, result: Result<Option<Vec<u8>>, String> },
 }
 
@@ -150,9 +150,9 @@ pub struct NetConfig {
     pub upnp: bool,
     pub lan: bool,
     pub extra_addr: String,
-    /// Verbindungen zwischen eigenen Freunden weiterleiten.
+    /// Relay connections between our own friends.
     pub relay: bool,
-    /// Über den kurzen Code auffindbar sein.
+    /// Can be found by the short code.
     pub findable: bool,
 }
 
@@ -167,7 +167,7 @@ struct Conn {
     since: Instant,
 }
 
-/// Sendeseite der Warteschlangen einer Verbindung (nach Vorrang geordnet).
+/// Sending side of a connection's queues (ordered by priority).
 #[derive(Clone)]
 struct Queues {
     ctrl: mpsc::Sender<Vec<u8>>,
@@ -191,7 +191,7 @@ fn queues() -> (Queues, QueueRx) {
     (Queues { ctrl, audio, video, bulk }, QueueRx { ctrl: ctrl_rx, audio: audio_rx, video: video_rx, bulk: bulk_rx })
 }
 
-/// Eingehende Datei, die wir angenommen haben.
+/// Incoming file that we accepted.
 struct IncomingFile {
     size: u64,
     received: u64,
@@ -213,11 +213,11 @@ struct HelloState {
 }
 
 enum Internal {
-    /// LAN-Signal: ID, Adresse, über Code auffindbar?
+    /// LAN beacon: ID, address, findable by code?
     LanSeen(PeerId, SocketAddr, bool),
     External(IpAddr),
     DialDone(PeerId),
-    /// Ein Freund sieht uns unter dieser (öffentlichen) Adresse.
+    /// A friend sees us under this (public) address.
     Reflexive(SocketAddr),
 }
 
@@ -225,8 +225,8 @@ enum Internal {
 enum Role {
     Initiator,
     Responder,
-    /// Gleichzeitiger Verbindungsaufbau (Hole-Punching): beide Seiten haben
-    /// `connect` aufgerufen; die Noise-Rollen werden über die IDs festgelegt.
+    /// Simultaneous connect (hole punching): both sides called
+    /// `connect`; the Noise roles are decided by the IDs.
     Simultaneous,
 }
 
@@ -244,24 +244,24 @@ struct Inner {
     internal: mpsc::UnboundedSender<Internal>,
     listen_port: AtomicU16,
     relay_enabled: bool,
-    /// Freunde, Gruppenmitglieder und offene Anfragen.
+    /// Friends, group members and open requests.
     allowed: Mutex<HashSet<PeerId>>,
-    /// Wir vermitteln: Kreis-ID -> (Seite A, Seite B).
+    /// We relay: circuit ID -> (side A, side B).
     relays: Mutex<HashMap<u64, (PeerId, PeerId)>>,
-    /// Wir sind Endpunkt: (Vermittler, Kreis-ID) -> eingehende Bytes.
+    /// We are an endpoint: (relay, circuit ID) -> incoming bytes.
     circuits: Mutex<HashMap<(PeerId, u64), mpsc::Sender<Vec<u8>>>>,
     punching: Mutex<HashSet<PeerId>>,
     conflict_reported: Mutex<Option<Instant>>,
     findable: bool,
-    /// Laufende Code-Suchen: Anfrage -> (von wem, gesuchter Code, Zeit).
-    /// `None` = unsere eigene Suche.
+    /// Running code searches: query -> (from whom, searched code, time).
+    /// `None` = our own search.
     finds: Mutex<HashMap<u64, (Option<PeerId>, u64, Instant)>>,
     screen: Arc<ScreenShared>,
-    /// Eigene Bildschirmübertragung: (Anruf, Zuschauer).
+    /// Own screen sharing: (call, viewers).
     screen_out: Mutex<Option<(u64, HashSet<PeerId>)>>,
     screen_seq: AtomicU32,
     incoming_files: Mutex<HashMap<(PeerId, u64), IncomingFile>>,
-    /// Laufende ausgehende Übertragungen -> Abbruch-Schalter.
+    /// Running outgoing transfers -> cancel switch.
     outgoing_files: Mutex<HashMap<(PeerId, u64), Arc<AtomicBool>>>,
 }
 
@@ -276,7 +276,7 @@ impl Inner {
             Some(c) => match c.q.ctrl.try_send(encode(msg)) {
                 Ok(()) => true,
                 Err(TrySendError::Full(_)) => {
-                    // Gegenseite liest nicht mehr – trennen statt unbegrenzt zu puffern
+                    // the other side no longer reads – disconnect instead of buffering without limit
                     c.kill.notify_one();
                     false
                 }
@@ -286,7 +286,7 @@ impl Inner {
         }
     }
 
-    /// Warteschlange für große Daten (Dateien, Weiterleitungen) einer Verbindung.
+    /// Queue for bulk data (files, relaying) of a connection.
     fn bulk_of(&self, peer: &PeerId) -> Option<(u64, mpsc::Sender<Vec<u8>>)> {
         self.peers.lock().unwrap().get(peer).map(|c| (c.id, c.q.bulk.clone()))
     }
@@ -301,10 +301,10 @@ impl Inner {
 }
 
 fn encode(msg: &Wire) -> Vec<u8> {
-    postcard::to_allocvec(msg).expect("serialisieren")
+    postcard::to_allocvec(msg).expect("serialize")
 }
 
-/// Startet das Netzwerk in einem eigenen Thread mit Tokio-Runtime.
+/// Starts the network in its own thread with a Tokio runtime.
 #[allow(clippy::too_many_arguments)]
 pub fn start(
     identity: &Identity,
@@ -370,7 +370,7 @@ struct Contact {
 
 impl Contact {
     fn new(addrs: Vec<String>, now: Instant) -> Self {
-        // Ohne bekannte Adresse gleich über Freunde suchen, sonst erst direkt probieren.
+        // Without a known address search through friends right away, otherwise try direct first.
         let relay_delay = if addrs.is_empty() { Duration::ZERO } else { Duration::from_secs(6) };
         Self {
             addrs,
@@ -398,7 +398,7 @@ async fn run(
                 )
                 .into(),
             ));
-            // trotzdem weiterlaufen: ausgehende Verbindungen funktionieren
+            // keep running anyway: outgoing connections work
             let l = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback bind");
             (l, 0)
         }
@@ -407,7 +407,7 @@ async fn run(
     inner.hello.lock().unwrap().port = port;
     inner.emit(NetEvent::Listening { port });
 
-    // eingehende Verbindungen
+    // incoming connections
     {
         let inner = inner.clone();
         tokio::spawn(async move {
@@ -430,7 +430,7 @@ async fn run(
     }
 
     let mut external: Option<IpAddr> = None;
-    // öffentliche Adressen, unter denen uns Freunde sehen (neueste zuerst)
+    // public addresses under which friends see us (newest first)
     let mut reflexive: Vec<(SocketAddr, Instant)> = Vec::new();
     let refresh = |external: Option<IpAddr>, reflexive: &[(SocketAddr, Instant)]| {
         let refl: Vec<SocketAddr> = reflexive.iter().map(|(a, _)| *a).collect();
@@ -513,13 +513,13 @@ async fn run(
                     }
                     NetCmd::Find { query, code } => {
                         inner.finds.lock().unwrap().insert(query, (None, code, Instant::now()));
-                        // im lokalen Netz direkt nachsehen
+                        // look on the local network directly
                         for (id, addr) in &lan_addrs {
                             if lan_findable.contains(id) && id.code_bits() == code {
                                 inner.emit(NetEvent::Found { query, id: *id, name: String::new(), addrs: vec![addr.to_string()] });
                             }
                         }
-                        // und alle direkt verbundenen Freunde fragen
+                        // and ask all directly connected friends
                         let direct: Vec<PeerId> = inner.peers.lock().unwrap().iter().filter(|(_, c)| c.via.is_none()).map(|(id, _)| *id).collect();
                         for p in direct {
                             inner.send_to(&p, &Wire::Find { query, code, ttl: FIND_TTL });
@@ -536,7 +536,7 @@ async fn run(
                             let peers = inner.peers.lock().unwrap();
                             for m in &members {
                                 if let Some(c) = peers.get(m) {
-                                    // bei Stau lieber Pakete verwerfen als Latenz aufbauen
+                                    // when congested, rather drop packets than build up latency
                                     let _ = c.q.audio.try_send(bytes.clone());
                                 }
                             }
@@ -554,7 +554,7 @@ async fn run(
                                 let peers = inner.peers.lock().unwrap();
                                 for v in &viewers {
                                     if let Some(c) = peers.get(v) {
-                                        // Leitung voll? Dann dieses Bild auslassen (passt sich der Bandbreite an).
+                                        // Link full? Then skip this frame (adapts to the bandwidth).
                                         let _ = c.q.video.try_send(bytes.clone());
                                     }
                                 }
@@ -638,7 +638,7 @@ async fn run(
                         peers.keys().copied().collect(),
                     )
                 };
-                // Neuer direkter Kontakt? Der könnte vermitteln – sofort neu suchen.
+                // New direct contact? It could relay – search again right away.
                 let new_via = direct.iter().any(|d| !last_direct.contains(d));
                 last_direct = direct.clone();
                 for (id, c) in contacts.iter_mut() {
@@ -655,7 +655,7 @@ async fn run(
                         c.next_try = now + c.backoff;
                         continue;
                     }
-                    // 1) direkt anwählen
+                    // 1) dial directly
                     if !dialing.contains(id) && now >= c.next_try {
                         let mut addrs = c.addrs.clone();
                         if let Some(a) = lan_addrs.get(id) {
@@ -663,7 +663,7 @@ async fn run(
                         }
                         let jitter = Duration::from_millis(rand::random::<u64>() % 2000);
                         c.next_try = now + c.backoff + jitter;
-                        // läuft schon eine weitergeleitete Verbindung, seltener probieren
+                        // a relayed connection is already running: try less often
                         let max = if any.contains(id) { 120 } else { 30 };
                         c.backoff = (c.backoff * 2).min(Duration::from_secs(max));
                         if !addrs.is_empty() {
@@ -671,7 +671,7 @@ async fn run(
                             tokio::spawn(dial(inner.clone(), *id, addrs));
                         }
                     }
-                    // 2) über gemeinsame Freunde suchen
+                    // 2) search through mutual friends
                     let vias: Vec<PeerId> = direct.iter().filter(|v| *v != id).copied().take(16).collect();
                     if !any.contains(id) && now >= c.relay_next && !vias.is_empty() {
                         c.relay_next = now + c.relay_backoff;
@@ -682,7 +682,7 @@ async fn run(
                     }
                 }
                 inner.finds.lock().unwrap().retain(|_, (_, _, t)| t.elapsed() < Duration::from_secs(60));
-                // Fremde (keine Freunde, keine Anfrage) nach kurzer Zeit trennen
+                // disconnect strangers (no friends, no request) after a short time
                 let stale: Vec<PeerId> = {
                     let mut peers = inner.peers.lock().unwrap();
                     let ids: Vec<PeerId> = peers
@@ -706,7 +706,7 @@ async fn run(
         }
     }
 
-    // Herunterfahren: alle Verbindungen sauber schließen
+    // Shutdown: close all connections cleanly
     let conns: Vec<Conn> = inner.peers.lock().unwrap().drain().map(|(_, c)| c).collect();
     for c in &conns {
         c.kill.notify_one();
@@ -736,9 +736,9 @@ fn bind_dual_stack(port: u16) -> io::Result<std::net::TcpListener> {
     use socket2::{Domain, Protocol, Socket, Type};
     let s = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
     s.set_only_v6(false)?;
-    // Unter Linux brauchen ausgehende Verbindungen vom selben Port (Hole-Punching)
-    // SO_REUSEPORT auf beiden Sockets. Unter Windows genügt SO_REUSEADDR auf dem
-    // ausgehenden Socket – auf dem Listener würde es das "Stehlen" des Ports erlauben.
+    // On Linux, outgoing connections from the same port (hole punching) need
+    // SO_REUSEPORT on both sockets. On Windows SO_REUSEADDR on the outgoing socket is
+    // enough – on the listener it would allow "stealing" the port.
     #[cfg(unix)]
     {
         s.set_reuse_address(true)?;
@@ -750,7 +750,7 @@ fn bind_dual_stack(port: u16) -> io::Result<std::net::TcpListener> {
     Ok(s.into())
 }
 
-/// Ist die Adresse aus dem Internet erreichbar (keine private/lokale Adresse)?
+/// Is the address reachable from the internet (not a private/local address)?
 fn is_public(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -761,14 +761,14 @@ fn is_public(ip: &IpAddr) -> bool {
                 || v4.is_unspecified()
                 || v4.is_broadcast()
                 || v4.is_multicast()
-                || (o[0] == 100 && (o[1] & 0xc0) == 64)) // Carrier-Grade-NAT
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)) // carrier-grade NAT
         }
         IpAddr::V6(v6) => (v6.segments()[0] & 0xe000) == 0x2000,
     }
 }
 
-/// Eigene Adressen: manuelle Adresse, von Freunden gesehene öffentliche Adressen,
-/// UPnP-IP, LAN-IPs, globale IPv6.
+/// Own addresses: manual address, public addresses seen by friends,
+/// UPnP IP, LAN IPs, global IPv6.
 fn own_addrs(port: u16, external: Option<IpAddr>, extra: &str, reflexive: &[SocketAddr]) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     let extra = extra.trim();
@@ -789,7 +789,7 @@ fn own_addrs(port: u16, external: Option<IpAddr>, extra: &str, reflexive: &[Sock
     }
     for r in reflexive {
         v.push(r.to_string());
-        // mit Portweiterleitung/UPnP ist meist auch der eigene Port offen
+        // with port forwarding/UPnP our own port is usually open as well
         v.push(SocketAddr::new(r.ip(), port).to_string());
     }
     if let Ok(ifs) = if_addrs::get_if_addrs() {
@@ -814,7 +814,7 @@ fn own_addrs(port: u16, external: Option<IpAddr>, extra: &str, reflexive: &[Sock
     v
 }
 
-/// Löst "host:port" bzw. "ip:port" auf.
+/// Resolves "host:port" or "ip:port".
 async fn resolve(addrs: &[String]) -> Vec<SocketAddr> {
     let mut out = Vec::new();
     for a in addrs.iter().take(12) {
@@ -829,8 +829,8 @@ async fn resolve(addrs: &[String]) -> Vec<SocketAddr> {
     out
 }
 
-/// TCP-Socket, der vom eigenen Listen-Port aus verbindet. So bleibt die Zuordnung
-/// am Router (NAT) für alle Verbindungen gleich – Voraussetzung fürs Hole-Punching.
+/// TCP socket that connects from our own listening port. This keeps the mapping
+/// on the router (NAT) the same for all connections – a prerequisite for hole punching.
 fn bound_socket(target: &SocketAddr, port: u16) -> io::Result<TcpSocket> {
     let s = if target.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
     s.set_reuseaddr(true)?;
@@ -850,7 +850,7 @@ async fn connect_from_port(target: SocketAddr, port: u16, wait: Duration) -> Opt
     tokio::time::timeout(wait, s.connect(target)).await.ok()?.ok()
 }
 
-/// Verbindet bevorzugt vom eigenen Port aus, sonst von einem beliebigen.
+/// Prefers connecting from our own port, otherwise from any port.
 async fn connect_any(target: SocketAddr, port: u16) -> Option<TcpStream> {
     let wait = Duration::from_secs(4);
     if port != 0 {
@@ -858,8 +858,8 @@ async fn connect_any(target: SocketAddr, port: u16) -> Option<TcpStream> {
         if let Some(s) = s {
             match tokio::time::timeout(wait, s.connect(target)).await {
                 Ok(Ok(stream)) => return Some(stream),
-                Err(_) => return None, // keine Antwort – ein zweiter Versuch hilft nicht
-                Ok(Err(_)) => {}      // z. B. Adresse belegt (TIME_WAIT) – ohne Port erneut
+                Err(_) => return None, // no answer – a second attempt won't help
+                Ok(Err(_)) => {}      // e.g. address in use (TIME_WAIT) – retry without a fixed port
             }
         }
     }
@@ -889,13 +889,13 @@ async fn dial(inner: Arc<Inner>, peer: PeerId, addrs: Vec<String>) {
     }
 }
 
-// ------------------------------------------------------------ Vermittlung über Freunde
+// ------------------------------------------------------------ relaying through friends
 
-/// Bittet `via`, uns mit `target` zu verbinden.
+/// Asks `via` to connect us with `target`.
 fn request_relay(inner: &Arc<Inner>, via: PeerId, target: PeerId) {
     let circuit: u64 = rand::random();
     let (tx, rx) = mpsc::channel(CIRCUIT_QUEUE);
-    // Erst registrieren, dann anfragen: Antworten dürfen nicht verloren gehen.
+    // Register first, then ask: answers must not get lost.
     inner.circuits.lock().unwrap().insert((via, circuit), tx);
     if !inner.send_to(&via, &Wire::RelayConnect { circuit, target }) {
         inner.circuits.lock().unwrap().remove(&(via, circuit));
@@ -904,7 +904,7 @@ fn request_relay(inner: &Arc<Inner>, via: PeerId, target: PeerId) {
     open_circuit(inner, via, circuit, rx, Role::Initiator, target);
 }
 
-/// Startet eine Noise-Sitzung über einen Vermittlungskreis.
+/// Starts a Noise session over a relay circuit.
 fn open_circuit(
     inner: &Arc<Inner>,
     via: PeerId,
@@ -918,7 +918,7 @@ fn open_circuit(
     tokio::spawn(handle_conn(inner.clone(), app, role, Some(expected), None, Some(via)));
 }
 
-/// Überträgt die Bytes eines Kreises zwischen virtuellem Stream und Vermittler.
+/// Moves the bytes of a circuit between the virtual stream and the relay.
 async fn circuit_pump(
     inner: Arc<Inner>,
     via: PeerId,
@@ -933,7 +933,7 @@ async fn circuit_pump(
             r = rd.read(&mut buf) => match r {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    // über die Datenwarteschlange des Vermittlers – wartet, wenn sie voll ist
+                    // through the relay's bulk queue – waits while it is full
                     let Some((_, bulk)) = inner.bulk_of(&via) else { break };
                     let msg = encode(&Wire::RelayData { circuit, data: buf[..n].to_vec() });
                     if !matches!(tokio::time::timeout(STALL_TIMEOUT, bulk.send(msg)).await, Ok(Ok(()))) {
@@ -957,12 +957,12 @@ async fn circuit_pump(
     }
 }
 
-/// Verarbeitet Vermittlungs-Nachrichten. `peer` ist der direkte Absender, `conn_via`
-/// gibt an, ob diese Verbindung selbst weitergeleitet ist.
+/// Handles relay messages. `peer` is the direct sender, `conn_via`
+/// tells whether this connection itself is relayed.
 fn on_relay_msg(inner: &Arc<Inner>, peer: PeerId, conn_via: Option<PeerId>, msg: Wire) {
     match msg {
         Wire::RelayConnect { circuit, target } => {
-            dlog!(inner, "RelayConnect von {} nach {}", peer.short(), target.short());
+            dlog!(inner, "RelayConnect from {} to {}", peer.short(), target.short());
             let ok = inner.relay_enabled
                 && conn_via.is_none()
                 && target != peer
@@ -991,7 +991,7 @@ fn on_relay_msg(inner: &Arc<Inner>, peer: PeerId, conn_via: Option<PeerId>, msg:
             }
         }
         Wire::RelayIncoming { circuit, from } => {
-            dlog!(inner, "RelayIncoming von {} via {}", from.short(), peer.short());
+            dlog!(inner, "RelayIncoming from {} via {}", from.short(), peer.short());
             let ok = conn_via.is_none() && from != inner.me && inner.allowed.lock().unwrap().contains(&from) && !inner.is_direct(&from);
             if ok {
                 let (tx, rx) = mpsc::channel(CIRCUIT_QUEUE);
@@ -1001,9 +1001,9 @@ fn on_relay_msg(inner: &Arc<Inner>, peer: PeerId, conn_via: Option<PeerId>, msg:
                 inner.send_to(&peer, &Wire::RelayClose { circuit });
             }
         }
-        // RelayData wird asynchron in `relay_data` behandelt (mit Drosselung).
+        // RelayData is handled asynchronously in `relay_data` (with throttling).
         Wire::RelayClose { circuit } => {
-            // als Endpunkt: Sender fallen lassen -> virtueller Stream endet
+            // as an endpoint: drop the sender -> the virtual stream ends
             inner.circuits.lock().unwrap().remove(&(peer, circuit));
             let ends = {
                 let mut relays = inner.relays.lock().unwrap();
@@ -1021,8 +1021,8 @@ fn on_relay_msg(inner: &Arc<Inner>, peer: PeerId, conn_via: Option<PeerId>, msg:
     }
 }
 
-/// Weitergeleitete Bytes zustellen. Ist die Gegenseite zu langsam, wartet das Lesen
-/// dieser Verbindung (TCP drosselt dann den Absender) – es wird nichts unbegrenzt gepuffert.
+/// Delivers relayed bytes. If the other side is too slow, reading from this
+/// connection waits (TCP then throttles the sender) – nothing is buffered without limit.
 async fn relay_data(inner: &Arc<Inner>, peer: PeerId, circuit: u64, data: Vec<u8>) {
     let endpoint = inner.circuits.lock().unwrap().get(&(peer, circuit)).cloned();
     if let Some(tx) = endpoint {
@@ -1056,7 +1056,7 @@ async fn relay_data(inner: &Arc<Inner>, peer: PeerId, circuit: u64, data: Vec<u8
     }
 }
 
-/// Räumt Kreise und Dateiübertragungen auf, wenn die Verbindung zu `peer` endet.
+/// Cleans up circuits and file transfers when the connection to `peer` ends.
 fn cleanup_peer(inner: &Inner, peer: &PeerId) {
     let stopped: Vec<u64> = {
         let mut out = inner.outgoing_files.lock().unwrap();
@@ -1096,10 +1096,10 @@ fn cleanup_peer(inner: &Inner, peer: &PeerId) {
     }
 }
 
-// ------------------------------------------------------------ Dateien
+// ------------------------------------------------------------ files
 
-/// Überträgt eine Datei an `peer`. Gemeldet wird nur, wenn die Übertragung nicht
-/// vorher abgebrochen oder durch eine neue ersetzt wurde.
+/// Sends a file to `peer`. Only reported if the transfer was not cancelled
+/// or replaced by a new one before.
 async fn send_file(inner: Arc<Inner>, peer: PeerId, file_id: u64, source: FileSource, cancel: Arc<AtomicBool>) {
     let result = send_file_data(&inner, peer, file_id, source, &cancel).await;
     let mine = {
@@ -1140,7 +1140,7 @@ async fn send_file_data(inner: &Arc<Inner>, peer: PeerId, file_id: u64, source: 
                 bytes[start..(start + FILE_CHUNK).min(bytes.len())].to_vec()
             }
             (FileSource::Path(_), Some(f)) => {
-                // Puffer möglichst füllen (read liefert evtl. weniger)
+                // fill the buffer as far as possible (read may return less)
                 let mut n = 0;
                 while n < FILE_CHUNK {
                     let r = f.read(&mut buf[n..]).await.map_err(|e| trf!("Datei konnte nicht gelesen werden: {e}", "Could not read the file: {e}"))?;
@@ -1206,7 +1206,7 @@ fn open_incoming(size: u64, dest: FileDest) -> Result<IncomingFile, String> {
     Ok(IncomingFile { size, received: 0, hasher: Sha256::new(), sink, last_progress: Instant::now() })
 }
 
-/// Unvollständige Datei verwerfen (Teildatei löschen).
+/// Discard an incomplete file (delete the partial file).
 fn discard_incoming(f: IncomingFile) {
     if let Sink::File { writer, part, .. } = f.sink {
         drop(writer);
@@ -1217,7 +1217,7 @@ fn discard_incoming(f: IncomingFile) {
 fn on_file_chunk(inner: &Arc<Inner>, peer: PeerId, file_id: u64, offset: u64, data: Vec<u8>) {
     use std::io::Write;
     let mut map = inner.incoming_files.lock().unwrap();
-    // nur angenommene Dateien dieses Absenders; alles andere wird ignoriert
+    // only accepted files from this sender; everything else is ignored
     let Some(f) = map.get_mut(&(peer, file_id)) else { return };
     let in_order = offset == f.received && f.received + data.len() as u64 <= f.size;
     let written = in_order
@@ -1229,7 +1229,7 @@ fn on_file_chunk(inner: &Arc<Inner>, peer: PeerId, file_id: u64, offset: u64, da
             }
         };
     if !written {
-        let f = map.remove(&(peer, file_id)).expect("vorhanden");
+        let f = map.remove(&(peer, file_id)).expect("present");
         drop(map);
         discard_incoming(f);
         inner.send_to(&peer, &Wire::FileCancel { file_id });
@@ -1280,18 +1280,18 @@ fn on_file_done(inner: &Arc<Inner>, peer: PeerId, file_id: u64, sha256: [u8; 32]
     inner.emit(NetEvent::FileFinished { peer, file_id, outgoing: false, result });
 }
 
-// ------------------------------------------------------------ Suche nach kurzem Code
+// ------------------------------------------------------------ short code search
 
 fn on_find(inner: &Arc<Inner>, from: PeerId, query: u64, code: u64, ttl: u8) {
     {
         let mut finds = inner.finds.lock().unwrap();
         if finds.contains_key(&query) || finds.len() >= MAX_FINDS {
-            return; // schon gesehen (Kreis im Freundesnetz) oder zu viele
+            return; // already seen (loop in the friend network) or too many
         }
         finds.insert(query, (Some(from), code, Instant::now()));
     }
     if code == inner.me.code_bits() {
-        // Wir sind gemeint: nur antworten, wenn wir auffindbar sein wollen.
+        // It's us: only answer if we want to be findable.
         if inner.findable {
             let (name, addrs) = {
                 let h = inner.hello.lock().unwrap();
@@ -1304,7 +1304,7 @@ fn on_find(inner: &Arc<Inner>, from: PeerId, query: u64, code: u64, ttl: u8) {
     if ttl == 0 {
         return;
     }
-    // weitergeben – an direkt verbundene Kontakte außer dem Absender
+    // pass it on – to directly connected contacts except the sender
     let next: Vec<PeerId> = inner
         .peers
         .lock()
@@ -1320,7 +1320,7 @@ fn on_find(inner: &Arc<Inner>, from: PeerId, query: u64, code: u64, ttl: u8) {
 
 fn on_found(inner: &Arc<Inner>, query: u64, id: PeerId, name: String, addrs: Vec<String>) {
     let Some((back, code, _)) = inner.finds.lock().unwrap().get(&query).copied() else { return };
-    // Die Antwort muss wirklich zum gesuchten Code passen.
+    // The answer must really match the searched code.
     if id.code_bits() != code {
         return;
     }
@@ -1333,15 +1333,15 @@ fn on_found(inner: &Arc<Inner>, query: u64, id: PeerId, name: String, addrs: Vec
     }
 }
 
-// ------------------------------------------------------------ Hole-Punching
+// ------------------------------------------------------------ hole punching
 
-/// Eigene (nicht-async) Funktion, damit sich `handle_conn` nicht selbst als Typ enthält.
+/// Separate (non-async) function so that `handle_conn` doesn't contain itself as a type.
 fn spawn_punch(inner: &Arc<Inner>, peer: PeerId, addrs: Vec<String>) {
     tokio::spawn(punch(inner.clone(), peer, addrs));
 }
 
-/// Versucht mehrere Sekunden lang, gleichzeitig mit der Gegenseite eine direkte
-/// Verbindung aufzubauen.
+/// Tries for several seconds to build a direct connection simultaneously
+/// with the other side.
 async fn punch(inner: Arc<Inner>, peer: PeerId, addrs: Vec<String>) {
     let port = inner.listen_port.load(Ordering::Relaxed);
     if port == 0 || !inner.punching.lock().unwrap().insert(peer) {
@@ -1354,9 +1354,9 @@ async fn punch(inner: Arc<Inner>, peer: PeerId, addrs: Vec<String>) {
         }
         let mut set = tokio::task::JoinSet::new();
         for t in targets.iter().take(8) {
-            // vom eigenen Port aus (öffnet das NAT-Loch) …
+            // from our own port (opens the NAT hole) …
             set.spawn(connect_from_port(*t, port, Duration::from_millis(2500)));
-            // … und normal, falls die Gegenseite ohnehin erreichbar ist
+            // … and normally, in case the other side is reachable anyway
             let t = *t;
             set.spawn(async move { tokio::time::timeout(Duration::from_millis(2500), TcpStream::connect(t)).await.ok()?.ok() });
         }
@@ -1372,7 +1372,7 @@ async fn punch(inner: Arc<Inner>, peer: PeerId, addrs: Vec<String>) {
             let _ = s.set_nodelay(true);
             let remote = s.peer_addr().ok();
             let inner2 = inner.clone();
-            dlog!(inner, "punch verbunden {:?}", remote);
+            dlog!(inner, "punch connected {:?}", remote);
             tokio::spawn(handle_conn(inner2, s, Role::Simultaneous, Some(peer), remote, None));
             tokio::time::sleep(Duration::from_secs(2)).await;
         } else {
@@ -1382,7 +1382,7 @@ async fn punch(inner: Arc<Inner>, peer: PeerId, addrs: Vec<String>) {
     inner.punching.lock().unwrap().remove(&peer);
 }
 
-// ------------------------------------------------------------ Verbindung
+// ------------------------------------------------------------ connection
 
 async fn handle_conn<S>(inner: Arc<Inner>, mut stream: S, role: Role, expected: Option<PeerId>, remote: Option<SocketAddr>, via: Option<PeerId>)
 where
@@ -1393,7 +1393,7 @@ where
         _ => return,
     };
     if peer == inner.me {
-        // Jemand besitzt unseren privaten Schlüssel.
+        // Someone owns our private key.
         let mut last = inner.conflict_reported.lock().unwrap();
         if last.map(|t| t.elapsed() > Duration::from_secs(600)).unwrap_or(true) {
             *last = Some(Instant::now());
@@ -1411,7 +1411,7 @@ where
     let mut reader_codec = Codec::new();
     let remote = remote.map(|a| SocketAddr::new(a.ip().to_canonical(), a.port()));
 
-    // Hello austauschen
+    // exchange Hello
     let hello_msg = {
         let h = inner.hello.lock().unwrap();
         Wire::Hello {
@@ -1450,11 +1450,11 @@ where
         }
     }
 
-    // Registrieren (mit Regeln für doppelte Verbindungen)
+    // Register (with rules for duplicate connections)
     let conn_id = inner.conn_counter.fetch_add(1, Ordering::Relaxed);
     let initiator_id = if we_initiated { inner.me } else { peer };
-    // Die lokale Kopie der Sender hält den Schreiber offen – auch bei einer als
-    // doppelt verworfenen Verbindung während ihrer kurzen Nachlaufzeit.
+    // The local copy of the senders keeps the writer open – even for a connection
+    // rejected as a duplicate, during its short drain period.
     let (q, q_rx) = queues();
     let kill = Arc::new(Notify::new());
     let registered = {
@@ -1463,13 +1463,13 @@ where
         if let Some(old) = peers.get(&peer) {
             let (old_direct, new_direct) = (old.via.is_none(), via.is_none());
             keep_old = if old_direct != new_direct {
-                // direkt schlägt weitergeleitet
+                // direct beats relayed
                 old_direct
             } else {
                 let preferred = inner.me.min(peer);
                 old.since.elapsed() < COLLISION_WINDOW && old.initiator == preferred && initiator_id != preferred
             };
-            dlog!(inner, "doppelt {} via={:?} keep_old={}", peer.short(), via.map(|v| v.short()), keep_old);
+            dlog!(inner, "duplicate {} via={:?} keep_old={}", peer.short(), via.map(|v| v.short()), keep_old);
             if !keep_old {
                 old.kill.notify_one();
             }
@@ -1491,11 +1491,11 @@ where
     };
     if registered {
         let observed = remote.map(|a| SocketAddr::new(a.ip(), hello.port).to_string());
-        dlog!(inner, "verbunden {} via={:?} init={} conn={}", peer.short(), via.map(|v| v.short()), we_initiated, conn_id);
+        dlog!(inner, "connected {} via={:?} init={} conn={}", peer.short(), via.map(|v| v.short()), we_initiated, conn_id);
         inner.emit(NetEvent::Connected { peer, hello, observed, via });
     }
 
-    // Über einen Freund verbunden: regelmäßig versuchen, direkt zu werden.
+    // Connected through a friend: regularly try to become direct.
     if registered && via.is_some() && inner.me < peer {
         let inner = inner.clone();
         tokio::spawn(async move {
@@ -1513,11 +1513,11 @@ where
     let (mut rd, wr) = tokio::io::split(stream);
     let writer = tokio::spawn(writer_loop(wr, transport.clone(), wn, writer_codec, q_rx));
 
-    // Lesen. Wird die Verbindung ersetzt oder getrennt (`kill`), lesen wir noch
-    // kurz weiter: so gehen Nachrichten, die gerade unterwegs sind, nicht verloren
-    // (z. B. beim Wechsel von "über einen Freund" zu "direkt").
-    // Eine verworfene doppelte Verbindung wird nur noch kurz gelesen: Die Gegenseite
-    // hat sie evtl. schon benutzt, bevor auch sie sich für die andere entschieden hat.
+    // Reading. If the connection is replaced or dropped (`kill`), we keep reading
+    // for a short while: messages that are in flight don't get lost
+    // (e.g. when switching from "via a friend" to "direct").
+    // A rejected duplicate connection is only read briefly: the other side may
+    // have used it before it also decided on the other one.
     let mut retire_at: Option<Instant> = if registered { None } else { Some(Instant::now() + Duration::from_secs(5)) };
     loop {
         let res = match retire_at {
@@ -1531,7 +1531,7 @@ where
             None => {
                 let mut killed = false;
                 let r = tokio::select! {
-                    _ = kill.notified() => { killed = true; Ok(Err(io::Error::other("ersetzt"))) }
+                    _ = kill.notified() => { killed = true; Ok(Err(io::Error::other("replaced"))) }
                     r = tokio::time::timeout(READ_TIMEOUT, reader_codec.recv(&mut rd, &transport, &mut rn)) => r,
                 };
                 if killed {
@@ -1547,7 +1547,7 @@ where
         };
         let msg: Wire = match postcard::from_bytes(&bytes) {
             Ok(m) => m,
-            Err(_) => continue, // unbekannte (neuere) Nachricht ignorieren
+            Err(_) => continue, // ignore unknown (newer) messages
         };
         match msg {
             Wire::Ping => {
@@ -1575,7 +1575,7 @@ where
             Wire::Find { query, code, ttl } => on_find(&inner, peer, query, code, ttl),
             Wire::Found { query, id, name, addrs } => on_found(&inner, query, id, name, addrs),
             Wire::Punch { addrs, reply } => {
-                dlog!(inner, "Punch von {} reply={} addrs={:?}", peer.short(), reply, addrs);
+                dlog!(inner, "Punch from {} reply={} addrs={:?}", peer.short(), reply, addrs);
                 if via.is_some() {
                     if !reply {
                         let _ = q.ctrl.try_send(encode(&Wire::Punch { addrs: inner.own_addrs(), reply: true }));
@@ -1597,10 +1597,10 @@ where
             false
         }
     };
-    // Schreiber noch kurz ausstehende Nachrichten senden lassen
+    // let the writer send pending messages for a moment
     drop(q);
     let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
-    dlog!(inner, "ende {} conn={} removed={}", peer.short(), conn_id, removed);
+    dlog!(inner, "end {} conn={} removed={}", peer.short(), conn_id, removed);
     if removed {
         cleanup_peer(&inner, &peer);
         inner.audio.remove_peer(&peer);
@@ -1619,7 +1619,7 @@ async fn writer_loop<W: AsyncWrite + Unpin>(
     let mut iv = tokio::time::interval(PING_EVERY);
     iv.tick().await;
     loop {
-        // Vorrang: Steuerung > Sprache > Bild > Dateien/Weiterleitung
+        // priority: control > voice > video > files/relaying
         let msg = tokio::select! {
             biased;
             m = rx.ctrl.recv() => match m { Some(m) => m, None => break },
@@ -1650,8 +1650,8 @@ async fn write_raw<W: AsyncWrite + Unpin>(w: &mut W, data: &[u8]) -> io::Result<
     w.flush().await
 }
 
-/// Noise-XX-Handshake. Danach kennen beide Seiten den statischen Schlüssel (= ID)
-/// der anderen. Liefert zusätzlich, ob wir die Noise-Initiator-Rolle hatten.
+/// Noise XX handshake. Afterwards both sides know each other's static key (= ID).
+/// Also returns whether we had the Noise initiator role.
 async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
     inner: &Inner,
     stream: &mut S,
@@ -1679,9 +1679,9 @@ async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
             write_raw(stream, &buf[..n]).await?;
             let mut m = read_raw(stream).await?;
             if role == Role::Simultaneous && m.len() == n {
-                // Beide haben gleichzeitig verbunden und ihr "e" geschickt.
-                // Feste Regel: die kleinere ID bleibt Initiator.
-                let other = expected.ok_or("Gegenseite unbekannt")?;
+                // Both connected at the same time and sent their "e".
+                // Fixed rule: the smaller ID stays initiator.
+                let other = expected.ok_or("other side unknown")?;
                 if inner.me > other {
                     let mut rs = builder()?.build_responder()?;
                     rs.read_message(&m, &mut buf)?;
@@ -1689,10 +1689,10 @@ async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
                     write_raw(stream, &buf[..n]).await?;
                     let m = read_raw(stream).await?;
                     rs.read_message(&m, &mut buf)?;
-                    let peer = PeerId(rs.get_remote_static().ok_or("kein Schlüssel")?.try_into()?);
+                    let peer = PeerId(rs.get_remote_static().ok_or("no key")?.try_into()?);
                     return Ok((peer, rs.into_stateless_transport_mode()?, false));
                 }
-                // wir bleiben Initiator: deren "e" verwerfen, auf die echte Antwort warten
+                // we stay initiator: discard their "e", wait for the real answer
                 m = read_raw(stream).await?;
             }
             hs.read_message(&m, &mut buf)?; // <- e, ee, s, es
@@ -1701,12 +1701,12 @@ async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
             (hs, true)
         }
     };
-    let rs = hs.get_remote_static().ok_or("kein Schlüssel")?;
+    let rs = hs.get_remote_static().ok_or("no key")?;
     let peer = PeerId(rs.try_into()?);
     Ok((peer, hs.into_stateless_transport_mode()?, initiated))
 }
 
-/// Verschlüsselt/entschlüsselt Anwendungsnachrichten, aufgeteilt in Noise-Frames.
+/// Encrypts/decrypts application messages, split into Noise frames.
 struct Codec {
     cipher: Vec<u8>,
     plain: Vec<u8>,
@@ -1745,14 +1745,14 @@ impl Codec {
             r.read_exact(&mut self.cipher[..len]).await?;
             let n = t
                 .read_message(*nonce, &self.cipher[..len], &mut self.plain)
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Entschlüsselung fehlgeschlagen"))?;
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "decryption failed"))?;
             *nonce += 1;
             if n == 0 {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "leerer Frame"));
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "empty frame"));
             }
             out.extend_from_slice(&self.plain[1..n]);
             if out.len() > MAX_MESSAGE {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "Nachricht zu groß"));
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "message too large"));
             }
             if self.plain[0] == 0 {
                 return Ok(out);
@@ -1783,7 +1783,7 @@ async fn lan_task(inner: Arc<Inner>, port: u16) {
             return;
         }
     };
-    // Signal: Kennung, ID, Port, Flag "über Code auffindbar" – kein Name
+    // beacon: magic, ID, port, flag "findable by code" – no name
     let mut beacon = LAN_MAGIC.to_vec();
     beacon.extend_from_slice(&inner.me.0);
     beacon.extend_from_slice(&port.to_be_bytes());
@@ -1808,7 +1808,7 @@ async fn lan_task(inner: Arc<Inner>, port: u16) {
                         }
                     }
                 } else {
-                    // z. B. WSAECONNRESET unter Windows – ignorieren
+                    // e.g. WSAECONNRESET on Windows – ignore
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             }
@@ -1883,7 +1883,7 @@ mod tests {
                 }
             }
         }
-        panic!("Zeitüberschreitung");
+        panic!("timeout");
     }
 
     #[track_caller]
@@ -1897,7 +1897,7 @@ mod tests {
         let (b_id, b_cmd, b_rx) = node(48200);
         let b_port = listening(&b_rx);
 
-        // A kennt B (z. B. aus dem Freundescode) und wählt an
+        // A knows B (e.g. from the friend code) and dials
         a_cmd.send(NetCmd::SetContacts { dial: vec![(b_id.id, vec![format!("127.0.0.1:{b_port}")])], keep: vec![] }).unwrap();
         a_cmd.send(NetCmd::DialNow(b_id.id, vec![format!("127.0.0.1:{b_port}")])).unwrap();
 
@@ -1910,25 +1910,25 @@ mod tests {
             NetEvent::Connected { peer, .. } => Some(*peer),
             _ => None,
         });
-        assert_eq!(peer, a_id.id, "B muss A über den Noise-Schlüssel authentifizieren");
+        assert_eq!(peer, a_id.id, "B must authenticate A via the Noise key");
 
-        a_cmd.send(NetCmd::Send(b_id.id, Wire::Chat { msg_id: 42, text: "Hallo B".into() })).unwrap();
+        a_cmd.send(NetCmd::Send(b_id.id, Wire::Chat { msg_id: 42, text: "Hello B".into() })).unwrap();
         let text = wait_for(&b_rx, |e| match e {
             NetEvent::Message { peer, msg: Wire::Chat { text, msg_id: 42 } } if *peer == a_id.id => Some(text.clone()),
             _ => None,
         });
-        assert_eq!(text, "Hallo B");
+        assert_eq!(text, "Hello B");
 
-        // große Nachricht (mehrere Noise-Frames)
+        // large message (several Noise frames)
         let big = vec![0xABu8; 150_000];
-        a_cmd.send(NetCmd::SetProfile { name: "Neu".into(), avatar: Some(big.clone()) }).unwrap();
+        a_cmd.send(NetCmd::SetProfile { name: "New".into(), avatar: Some(big.clone()) }).unwrap();
         let got = wait_for(&b_rx, |e| match e {
-            NetEvent::Message { msg: Wire::Profile { avatar, name }, .. } if name == "Neu" => avatar.clone(),
+            NetEvent::Message { msg: Wire::Profile { avatar, name }, .. } if name == "New" => avatar.clone(),
             _ => None,
         });
         assert_eq!(got, big);
 
-        // Trennen -> B sieht "offline"
+        // disconnect -> B sees "offline"
         a_cmd.send(NetCmd::Disconnect(b_id.id)).unwrap();
         a_cmd.send(NetCmd::SetContacts { dial: vec![], keep: vec![] }).unwrap();
         wait_for(&b_rx, |e| matches!(e, NetEvent::Disconnected { .. }).then_some(()));
@@ -1941,20 +1941,20 @@ mod tests {
         let (_a_id, a_cmd, a_rx) = node(48300);
         let (_b_id, b_cmd, b_rx) = node(48400);
         let b_port = listening(&b_rx);
-        // A erwartet unter B's Adresse eine andere Identität (z. B. Angreifer) -> keine Verbindung
+        // A expects a different identity at B's address (e.g. an attacker) -> no connection
         let fake = Identity::generate().id;
         a_cmd.send(NetCmd::SetContacts { dial: vec![(fake, vec![format!("127.0.0.1:{b_port}")])], keep: vec![] }).unwrap();
         a_cmd.send(NetCmd::DialNow(fake, vec![format!("127.0.0.1:{b_port}")])).unwrap();
         std::thread::sleep(Duration::from_secs(2));
         while let Ok(ev) = a_rx.try_recv() {
-            assert!(!matches!(ev, NetEvent::Connected { .. }), "Verbindung zu falscher Identität darf nicht zustande kommen");
+            assert!(!matches!(ev, NetEvent::Connected { .. }), "a connection to the wrong identity must not be established");
         }
         a_cmd.send(NetCmd::Shutdown).unwrap();
         b_cmd.send(NetCmd::Shutdown).unwrap();
     }
 
-    /// A und B kennen keine Adresse voneinander, sind aber beide mit C befreundet.
-    /// C vermittelt; danach steigen A und B per Hole-Punching auf direkt um.
+    /// A and B know no address of each other, but both are friends with C.
+    /// C relays; afterwards A and B switch to direct via hole punching.
     #[test]
     fn friends_connect_through_mutual_friend_then_go_direct() {
         let (a_id, a_cmd, a_rx) = node(48500);
@@ -1964,14 +1964,14 @@ mod tests {
         let b_port = listening(&b_rx);
         listening(&c_rx);
 
-        // C kennt die Adressen von A und B
+        // C knows the addresses of A and B
         c_cmd
             .send(NetCmd::SetContacts {
                 dial: vec![(a_id.id, vec![format!("127.0.0.1:{a_port}")]), (b_id.id, vec![format!("127.0.0.1:{b_port}")])],
                 keep: vec![],
             })
             .unwrap();
-        // A und B kennen sich, aber ohne Adresse
+        // A and B know each other, but without an address
         a_cmd.send(NetCmd::SetContacts { dial: vec![(c_id.id, vec![]), (b_id.id, vec![])], keep: vec![] }).unwrap();
         b_cmd.send(NetCmd::SetContacts { dial: vec![(c_id.id, vec![]), (a_id.id, vec![])], keep: vec![] }).unwrap();
 
@@ -1979,22 +1979,22 @@ mod tests {
             NetEvent::Connected { peer, via, .. } if *peer == b_id.id => Some(*via),
             _ => None,
         });
-        assert_eq!(via, Some(c_id.id), "erste Verbindung läuft über den gemeinsamen Freund");
+        assert_eq!(via, Some(c_id.id), "the first connection runs through the mutual friend");
 
-        // Nachricht über die weitergeleitete (Ende-zu-Ende-verschlüsselte) Verbindung
-        a_cmd.send(NetCmd::Send(b_id.id, Wire::Chat { msg_id: 7, text: "über C".into() })).unwrap();
+        // message over the relayed (end-to-end encrypted) connection
+        a_cmd.send(NetCmd::Send(b_id.id, Wire::Chat { msg_id: 7, text: "via C".into() })).unwrap();
         let text = wait_for(&b_rx, |e| match e {
             NetEvent::Message { peer, msg: Wire::Chat { text, msg_id: 7 } } if *peer == a_id.id => Some(text.clone()),
             _ => None,
         });
-        assert_eq!(text, "über C");
+        assert_eq!(text, "via C");
 
-        // Hole-Punching: direkte Verbindung über die (lokalen) Adressen aus dem Hello
+        // hole punching: direct connection via the (local) addresses from the Hello
         wait_for(&a_rx, |e| match e {
             NetEvent::Connected { peer, via: None, .. } if *peer == b_id.id => Some(()),
             _ => None,
         });
-        a_cmd.send(NetCmd::Send(b_id.id, Wire::Chat { msg_id: 8, text: "direkt".into() })).unwrap();
+        a_cmd.send(NetCmd::Send(b_id.id, Wire::Chat { msg_id: 8, text: "direct".into() })).unwrap();
         wait_for(&b_rx, |e| match e {
             NetEvent::Message { msg: Wire::Chat { msg_id: 8, .. }, .. } => Some(()),
             _ => None,
@@ -2004,8 +2004,8 @@ mod tests {
         }
     }
 
-    /// A kennt nur den kurzen Code von B. Ein gemeinsamer Freund C reicht die Suche
-    /// weiter, B antwortet selbst mit ID und Adressen.
+    /// A only knows B's short code. A mutual friend C passes the search on,
+    /// B answers itself with its ID and addresses.
     #[test]
     fn short_code_is_found_through_a_friend() {
         let (a_id, a_cmd, a_rx) = node(48800);
@@ -2020,7 +2020,7 @@ mod tests {
                 keep: vec![],
             })
             .unwrap();
-        // warten, bis C mit beiden verbunden ist
+        // wait until C is connected to both
         wait_for(&a_rx, |e| matches!(e, NetEvent::Connected { .. }).then_some(()));
         wait_for(&b_rx, |e| matches!(e, NetEvent::Connected { .. }).then_some(()));
 
@@ -2037,8 +2037,8 @@ mod tests {
         }
     }
 
-    /// Dateien: nur angenommene Übertragungen werden gespeichert, der Inhalt wird per
-    /// SHA-256 geprüft, eine Datei auf der Festplatte erscheint erst nach dem Ende.
+    /// Files: only accepted transfers are stored, the content is verified with
+    /// SHA-256, a file on disk only appears after the end.
     #[test]
     fn files_are_transferred_verified_and_only_when_accepted() {
         let (a_id, a_cmd, a_rx) = node(49100);
@@ -2049,7 +2049,7 @@ mod tests {
         wait_for(&a_rx, |e| matches!(e, NetEvent::Connected { .. }).then_some(()));
         wait_for(&b_rx, |e| matches!(e, NetEvent::Connected { .. }).then_some(()));
 
-        // 1) nicht angenommen: B ignoriert die Daten, A meldet trotzdem "gesendet"
+        // 1) not accepted: B ignores the data, A still reports "sent"
         let data: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 251) as u8).collect();
         a_cmd.send(NetCmd::SendFile { peer: b_id.id, file_id: 1, source: FileSource::Memory(Arc::new(data.clone())) }).unwrap();
         wait_for(&a_rx, |e| match e {
@@ -2060,7 +2060,7 @@ mod tests {
             _ => None,
         });
 
-        // 2) Bild in den Speicher
+        // 2) image into memory
         b_cmd.send(NetCmd::ReceiveFile { peer: a_id.id, file_id: 2, size: data.len() as u64, dest: FileDest::Memory }).unwrap();
         std::thread::sleep(Duration::from_millis(100));
         a_cmd.send(NetCmd::SendFile { peer: b_id.id, file_id: 2, source: FileSource::Memory(Arc::new(data.clone())) }).unwrap();
@@ -2068,9 +2068,9 @@ mod tests {
             NetEvent::FileFinished { peer, file_id: 2, outgoing: false, result } if *peer == a_id.id => Some(result.clone()),
             _ => None,
         });
-        assert_eq!(got.expect("empfangen").expect("im Speicher"), data);
+        assert_eq!(got.expect("received").expect("in memory"), data);
 
-        // 3) Datei von der Festplatte auf die Festplatte
+        // 3) file from disk to disk
         let dir = std::env::temp_dir().join(format!("easytalk-test-{}", rand::random::<u32>()));
         std::fs::create_dir_all(&dir).unwrap();
         let src = dir.join("quelle.bin");
@@ -2086,9 +2086,9 @@ mod tests {
         });
         assert_eq!(res, Ok(None));
         assert_eq!(std::fs::read(&dst).unwrap(), big);
-        assert!(!part_path(&dst).exists(), "Teildatei ist weg");
+        assert!(!part_path(&dst).exists(), "partial file is gone");
 
-        // 4) Größe passt nicht zur Ankündigung -> abgelehnt, keine Datei
+        // 4) size doesn't match the announcement -> rejected, no file
         let dst2 = dir.join("falsch.bin");
         b_cmd.send(NetCmd::ReceiveFile { peer: a_id.id, file_id: 4, size: 10, dest: FileDest::Path(dst2.clone()) }).unwrap();
         std::thread::sleep(Duration::from_millis(100));
@@ -2099,7 +2099,7 @@ mod tests {
         });
         assert!(res.is_err());
         assert!(!dst2.exists() && !part_path(&dst2).exists());
-        // B hat A darüber informiert
+        // B informed A about it
         wait_for(&a_rx, |e| matches!(e, NetEvent::Message { msg: Wire::FileCancel { file_id: 4 }, .. }).then_some(()));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -2107,7 +2107,7 @@ mod tests {
         b_cmd.send(NetCmd::Shutdown).unwrap();
     }
 
-    /// Ein Steuer-Stau (Gegenseite liest nicht) darf den Speicher nicht füllen.
+    /// A control backlog (the other side doesn't read) must not fill the memory.
     #[test]
     fn ctrl_queue_is_bounded() {
         let (q, _rx) = queues();
@@ -2117,8 +2117,8 @@ mod tests {
         assert!(matches!(q.ctrl.try_send(vec![0u8; 8]), Err(TrySendError::Full(_))));
     }
 
-    /// Beide Seiten verbinden gleichzeitig vom eigenen Port zum Port der anderen
-    /// (wie beim Hole-Punching): genau eine gültige Sitzung muss entstehen.
+    /// Both sides connect simultaneously from their own port to the other's port
+    /// (as in hole punching): exactly one valid session must result.
     #[test]
     fn simultaneous_open_handshake_resolves_roles() {
         let a = Identity::generate();
@@ -2157,7 +2157,7 @@ mod tests {
                 })
             };
             let (ia, ib) = (mk(&a), mk(&b));
-            // beide Seiten schicken zuerst ihr "e" – wie bei TCP Simultaneous Open
+            // both sides send their "e" first – as in TCP simultaneous open
             let (mut sa, mut sb) = tokio::io::duplex(4096);
             let (ra, rb) = tokio::join!(
                 handshake(&ia, &mut sa, Role::Simultaneous, Some(b.id)),
@@ -2167,7 +2167,7 @@ mod tests {
             let (pb, _, init_b) = rb.expect("B");
             assert_eq!(pa, b.id);
             assert_eq!(pb, a.id);
-            assert_ne!(init_a, init_b, "genau eine Seite ist Initiator");
+            assert_ne!(init_a, init_b, "exactly one side is the initiator");
             assert_eq!(init_a, a.id < b.id);
         });
     }

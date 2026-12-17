@@ -1,8 +1,8 @@
-//! Übersetzungen (Deutsch / Englisch).
+//! Translations (German / English).
 //!
-//! Texte stehen direkt im Code als Paar: `tr!("Freunde", "Friends")` bzw. mit
-//! Platzhaltern `trf!("Hallo {name}", "Hello {name}")`. Die aktive Sprache ist
-//! global, damit auch Systemmeldungen aus der Logik übersetzt werden.
+//! Texts are written directly in the code as a pair: `tr!("Freunde", "Friends")` or with
+//! placeholders `trf!("Hallo {name}", "Hello {name}")`. The active language is
+//! global so that system messages from the logic are translated as well.
 
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,11 +40,11 @@ pub fn is_en() -> bool {
     ENGLISH.load(Ordering::Relaxed)
 }
 
-/// Sprache des Betriebssystems: Deutsch, wenn das System deutsch ist, sonst Englisch.
+/// Language of the operating system: German if the system is German, otherwise English.
 pub fn system() -> Lang {
     #[cfg(windows)]
     {
-        // Primäre Sprach-ID 0x07 = Deutsch
+        // primary language ID 0x07 = German
         let id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
         if id & 0x3ff == 0x07 {
             Lang::De
@@ -65,7 +65,7 @@ pub fn system() -> Lang {
     }
 }
 
-/// Fester Text in beiden Sprachen.
+/// Fixed text in both languages.
 #[macro_export]
 macro_rules! tr {
     ($de:expr, $en:expr $(,)?) => {
@@ -77,7 +77,7 @@ macro_rules! tr {
     };
 }
 
-/// Formatierter Text in beiden Sprachen (wie `format!`).
+/// Formatted text in both languages (like `format!`).
 #[macro_export]
 macro_rules! trf {
     ($de:literal, $en:literal $(, $arg:expr)* $(,)?) => {

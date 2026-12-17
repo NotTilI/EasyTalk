@@ -1,4 +1,4 @@
-// Im Release-Build unter Windows kein Konsolenfenster öffnen.
+// No console window in release builds on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod account;
@@ -24,8 +24,8 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// `--profile NAME` gibt es nur in Debug-Builds (Testen mehrerer Instanzen).
-/// Die fertige App hat genau ein Konto pro PC.
+/// `--profile NAME` only exists in debug builds (testing several instances).
+/// The release app has exactly one account per PC.
 fn parse_profile() -> Option<String> {
     if !cfg!(debug_assertions) {
         return None;
@@ -60,8 +60,8 @@ fn main() -> eframe::Result<()> {
         account::migrate_legacy(&dir);
     }
 
-    // Nur eine Instanz pro PC
-    // Nach einem Update läuft die alte Version evtl. noch kurz – auf sie warten.
+    // only one instance per PC
+    // After an update the old version may still be running briefly – wait for it.
     let mut lock = account::single_instance(&dir);
     if after_update {
         for _ in 0..60 {
@@ -91,7 +91,7 @@ fn main() -> eframe::Result<()> {
     };
     let settings = store.config.settings.clone();
 
-    // Repaint-Hook: wird gesetzt, sobald das Fenster existiert.
+    // repaint hook: set as soon as the window exists.
     let ctx_slot: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
     let wake: net::Wake = {
         let slot = ctx_slot.clone();
@@ -147,7 +147,7 @@ fn main() -> eframe::Result<()> {
         }
     }
 
-    // Ereignis-Thread: verarbeitet Netzwerk-Ereignisse auch bei minimiertem Fenster.
+    // event thread: processes network events even while the window is minimized.
     {
         let core = core.clone();
         let wake = wake.clone();
@@ -180,7 +180,7 @@ fn main() -> eframe::Result<()> {
         let img = img.to_rgba8();
         egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() }
     });
-    // Im Fenstertitel steht nur der App-Name.
+    // The window title only contains the app name.
     let title = "EasyTalk".to_string();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(&title)

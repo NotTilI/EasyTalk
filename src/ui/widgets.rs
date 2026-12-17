@@ -1,11 +1,11 @@
-//! Wiederverwendbare UI-Bausteine: Avatare, Badges, Buttons, Texturen.
+//! Reusable UI building blocks: avatars, badges, buttons, textures.
 
 use super::theme::Palette;
 use egui::epaint::{Mesh, Vertex};
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, TextureHandle, TextureId, Ui};
 use std::collections::HashMap;
 
-/// Zeichnet eine Textur kreisförmig zugeschnitten.
+/// Draws a texture clipped to a circle.
 pub fn circle_image(painter: &Painter, center: Pos2, radius: f32, tex: TextureId) {
     let mut mesh = Mesh::with_texture(tex);
     let n = 48u32;
@@ -32,7 +32,7 @@ pub enum Presence {
     Offline,
 }
 
-/// Avatar mit Status-Punkt und optionalem "spricht gerade"-Ring.
+/// Avatar with a status dot and an optional "speaking" ring.
 pub fn avatar(ui: &mut Ui, tex: TextureId, size: f32, presence: Presence, speaking: bool, ring_bg: Color32, pal: &Palette) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     paint_avatar(ui.painter(), rect, tex, presence, speaking, ring_bg, pal);
@@ -44,7 +44,7 @@ pub fn paint_avatar(painter: &Painter, rect: Rect, tex: TextureId, presence: Pre
     let c = rect.center();
     let r = size / 2.0;
     circle_image(painter, c, r, tex);
-    // Kante glätten
+    // smooth the edge
     painter.circle_stroke(c, r, Stroke::new(1.0_f32, ring_bg.gamma_multiply(0.6)));
     if speaking {
         painter.circle_stroke(c, r + 1.5, Stroke::new(3.0_f32, pal.available));
@@ -67,7 +67,7 @@ pub fn draw_presence(painter: &Painter, pos: Pos2, r: f32, presence: Presence, r
     }
 }
 
-/// Farbe aus einer Zahl (z. B. für Gruppen-Avatare).
+/// Color from a number (e.g. for group avatars).
 pub fn seed_color(seed: u32, pal: &Palette) -> Color32 {
     let hue = (seed % 360) as f32 / 360.0;
     let (s, v) = if pal.dark { (0.55, 0.78) } else { (0.6, 0.82) };
@@ -75,7 +75,7 @@ pub fn seed_color(seed: u32, pal: &Palette) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
 }
 
-/// Gruppen-Avatar: Farbkreis mit Initialen.
+/// Group avatar: colored circle with initials.
 pub fn group_avatar(ui: &mut Ui, name: &str, seed: u32, size: f32, pal: &Palette) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     paint_group_avatar(ui.painter(), rect, name, seed, pal);
@@ -95,7 +95,7 @@ pub fn paint_group_avatar(painter: &Painter, rect: Rect, name: &str, seed: u32, 
     );
 }
 
-/// Kleines Zahlen-Badge (ungelesen / Anfragen).
+/// Small number badge (unread / requests).
 pub fn paint_badge(painter: &Painter, center: Pos2, n: usize, pal: &Palette) {
     let text = if n > 99 { "99+".to_string() } else { n.to_string() };
     let w = 8.0 + 7.0 * text.len() as f32;
@@ -109,7 +109,7 @@ pub fn section_label(ui: &mut Ui, text: &str, pal: &Palette) {
     ui.label(RichText::new(text.to_uppercase()).size(11.0).strong().color(pal.text_faint));
 }
 
-/// Gefüllter Button in Akzentfarbe.
+/// Filled button in the accent color.
 pub fn primary_button(ui: &mut Ui, text: &str, pal: &Palette) -> Response {
     ui.add(
         egui::Button::new(RichText::new(text).color(pal.on_accent).strong())
@@ -140,9 +140,9 @@ pub fn secondary_button(ui: &mut Ui, text: &str, pal: &Palette) -> Response {
     .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Dekodiert ein (fremdes) Bild mit festen Grenzen – Schutz vor "Bild-Bomben",
-/// die klein übertragen werden, aber riesig entpacken. Zu große Bilder werden
-/// auf `max_side` verkleinert.
+/// Decodes an (untrusted) image with fixed limits – protection against "image bombs"
+/// that are small to transfer but huge when unpacked. Images that are too large are
+/// scaled down to `max_side`.
 pub fn decode_image(bytes: &[u8], max_side: u32) -> Option<egui::ColorImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
@@ -159,13 +159,13 @@ pub fn decode_image(bytes: &[u8], max_side: u32) -> Option<egui::ColorImage> {
     Some(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
 }
 
-/// Dekodiert Bilddaten in eine Textur.
+/// Decodes image data into a texture.
 pub fn load_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
     let color = decode_image(bytes, 1024)?;
     Some(ctx.load_texture(name, color, egui::TextureOptions::LINEAR))
 }
 
-/// Cache für Profilbilder (Schlüssel -> Revision + Textur).
+/// Cache for profile pictures (key -> revision + texture).
 #[derive(Default)]
 pub struct TextureCache {
     map: HashMap<String, (u64, Option<TextureHandle>)>,

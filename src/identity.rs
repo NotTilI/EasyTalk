@@ -1,5 +1,5 @@
-//! Identität eines Nutzers: ein X25519-Schlüsselpaar (Noise-Static-Key).
-//! Der öffentliche Schlüssel ist gleichzeitig die eindeutige ID (`PeerId`).
+//! A user's identity: an X25519 key pair (Noise static key).
+//! The public key is also the unique ID (`PeerId`).
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::path::Path;
 
-/// Öffentlicher Schlüssel = ID einer Person.
+/// Public key = a person's ID.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PeerId(pub [u8; 32]);
 
@@ -21,19 +21,19 @@ impl PeerId {
         Some(Self(v.try_into().ok()?))
     }
 
-    /// 50 Bit aus dem Hash des Schlüssels – Grundlage des kurzen Codes.
+    /// 50 bits from the hash of the key – the basis of the short code.
     pub fn code_bits(&self) -> u64 {
         use sha2::{Digest, Sha256};
         let h = Sha256::new().chain_update(b"EasyTalk code v1").chain_update(self.0).finalize();
-        u64::from_be_bytes(h[..8].try_into().expect("8 Bytes")) >> (64 - SHORT_CODE_BITS)
+        u64::from_be_bytes(h[..8].try_into().expect("8 bytes")) >> (64 - SHORT_CODE_BITS)
     }
 
-    /// Kurzer Code zum Merken und Weitersagen, z. B. `K7F2Q-9XM4T`.
+    /// Short code to remember and pass on, e.g. `K7F2Q-9XM4T`.
     pub fn short_code(&self) -> String {
         format_short_code(self.code_bits())
     }
 
-    /// Kurzer, gut lesbarer Fingerabdruck (z. B. für die Anzeige).
+    /// Short, readable fingerprint (e.g. for display).
     pub fn short(&self) -> String {
         let s = self.to_b58();
         s.chars().take(8).collect()
@@ -66,20 +66,20 @@ impl<'de> Deserialize<'de> for PeerId {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         if d.is_human_readable() {
             let s = String::deserialize(d)?;
-            PeerId::from_b58(&s).ok_or_else(|| serde::de::Error::custom("ungültige PeerId"))
+            PeerId::from_b58(&s).ok_or_else(|| serde::de::Error::custom("invalid PeerId"))
         } else {
             Ok(PeerId(<[u8; 32]>::deserialize(d)?))
         }
     }
 }
 
-// ---------------------------------------------------------------- kurzer Code
+// ---------------------------------------------------------------- short code
 
-/// 10 Zeichen à 5 Bit. Ein passendes Schlüsselpaar zu einem fremden Code zu
-/// erzeugen, bräuchte im Mittel ~10^15 Versuche – und auch dann prüft die App
-/// zusätzlich Name/ID vor dem Hinzufügen.
+/// 10 characters of 5 bits each. Creating a key pair that matches someone else's code
+/// would take ~10^15 attempts on average – and even then the app additionally
+/// checks name/ID before adding.
 const SHORT_CODE_BITS: u32 = 50;
-/// Crockford-Base32: ohne I, L, O, U (keine Verwechslungen beim Abtippen).
+/// Crockford Base32: without I, L, O, U (no confusion when typing).
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 pub fn format_short_code(bits: u64) -> String {
@@ -94,8 +94,8 @@ pub fn format_short_code(bits: u64) -> String {
     s
 }
 
-/// Liest einen kurzen Code (Groß/klein egal, Bindestriche/Leerzeichen egal,
-/// O→0 und I/L→1 werden toleriert).
+/// Reads a short code (case and dashes/spaces don't matter,
+/// O→0 and I/L→1 are tolerated).
 pub fn parse_short_code(s: &str) -> Option<u64> {
     let cleaned: Vec<char> = s.trim().chars().filter(|c| !matches!(c, '-' | ' ' | '\u{2013}')).collect();
     if cleaned.len() != 10 {
@@ -114,15 +114,15 @@ pub fn parse_short_code(s: &str) -> Option<u64> {
     Some(bits)
 }
 
-/// Eigenes Schlüsselpaar.
+/// Own key pair.
 #[derive(Clone)]
 pub struct Identity {
     pub private: [u8; 32],
     pub id: PeerId,
 }
 
-/// Gespeicherte Identität. Der private Schlüssel liegt nur an den PC gebunden
-/// verschlüsselt vor (`sealed`); `private` gibt es nur in alten Dateien.
+/// Stored identity. The private key is only stored encrypted and bound to the PC
+/// (`sealed`); `private` only exists in old files.
 #[derive(Serialize, Deserialize, Default)]
 struct IdentityFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -134,14 +134,14 @@ struct IdentityFile {
     public: String,
 }
 
-/// Ergebnis beim Laden der Identität.
+/// Result of loading the identity.
 pub enum Loaded {
-    /// Vorhandene Identität dieses PCs.
+    /// Existing identity of this PC.
     Existing,
-    /// Neu erzeugt (erster Start).
+    /// Newly created (first start).
     Created,
-    /// Die gespeicherte Datei stammt von einem anderen PC (kopiert) und wurde
-    /// beiseitegelegt; es wurde eine neue Identität erzeugt.
+    /// The stored file comes from another PC (copied) and was set
+    /// aside; a new identity was created.
     ForeignReplaced,
 }
 
@@ -156,7 +156,7 @@ impl Identity {
         Self { private, id: PeerId(public) }
     }
 
-    /// Berechnet den öffentlichen Schlüssel (= ID) aus dem privaten.
+    /// Computes the public key (= ID) from the private one.
     pub fn from_private(private: [u8; 32]) -> Self {
         use snow::resolvers::{CryptoResolver, DefaultResolver};
         let mut dh = DefaultResolver.resolve_dh(&snow::params::DHChoice::Curve25519).expect("x25519");
@@ -176,7 +176,7 @@ impl Identity {
                         None => foreign = true,
                     }
                 } else if let Some(private) = f.private.as_deref().and_then(|s| URL_SAFE_NO_PAD.decode(s).ok()) {
-                    // alte, unverschlüsselte Datei: übernehmen und gebunden neu speichern
+                    // old, unencrypted file: take it over and save it bound to this PC
                     if let Ok(private) = <[u8; 32]>::try_from(private.as_slice()) {
                         let ident = Self::from_private(private);
                         ident.save(path)?;
@@ -186,7 +186,7 @@ impl Identity {
             }
         }
         if foreign {
-            // nicht löschen – vielleicht wird die Datei auf dem richtigen PC noch gebraucht
+            // don't delete – the file may still be needed on the right PC
             let _ = std::fs::rename(path, path.with_extension("foreign.json"));
         }
         let ident = Self::generate();
@@ -202,7 +202,7 @@ impl Identity {
                 public: self.id.to_b58(),
                 ..Default::default()
             },
-            None => return Err(std::io::Error::other("Schlüssel konnte nicht an diesen PC gebunden werden")),
+            None => return Err(std::io::Error::other("could not bind the key to this PC")),
         };
         if let Some(dir) = path.parent() {
             crate::account::ensure_dir(dir)?;
@@ -213,8 +213,8 @@ impl Identity {
     }
 }
 
-/// Freundescode: enthält ID, gewählten Namen und erreichbare Adressen.
-/// Wird z. B. per Messenger/E-Mail an Freunde geschickt.
+/// Friend code: contains ID, chosen name and reachable addresses.
+/// Sent to friends e.g. by message or e-mail.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct FriendCode {
     pub id: PeerId,
@@ -230,16 +230,16 @@ impl FriendCode {
         format!("{CODE_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes))
     }
 
-    /// Findet den Code auch mitten in einem Text (z. B. einer weitergeleiteten
-    /// Einladung) und über Zeilenumbrüche hinweg.
+    /// Also finds the code in the middle of a text (e.g. a forwarded
+    /// invitation) and across line breaks.
     pub fn decode(s: &str) -> Option<Self> {
         let b64 = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
         let mut candidates: Vec<String> = Vec::new();
         if let Some(pos) = s.find(CODE_PREFIX) {
             let rest = s[pos + CODE_PREFIX.len()..].trim_start();
-            // mit Zeilenumbrüchen/Leerzeichen dazwischen (Messenger brechen lange Codes um)
+            // with line breaks/spaces in between (messengers wrap long codes)
             candidates.push(rest.chars().take_while(|c| b64(*c) || c.is_whitespace()).filter(|c| b64(*c)).collect());
-            // nur bis zum ersten Leerzeichen (falls danach normaler Text folgt)
+            // only up to the first space (in case normal text follows)
             candidates.push(rest.chars().take_while(|c| b64(*c)).collect());
         } else {
             candidates.push(s.chars().filter(|c| !c.is_whitespace()).collect());
@@ -271,12 +271,12 @@ mod tests {
         let s = code.encode();
         assert!(s.starts_with("easytalk:"));
         assert_eq!(FriendCode::decode(&s), Some(code.clone()));
-        // Mit Leerzeichen/Zeilenumbrüchen (z. B. beim Kopieren aus Messengern)
+        // with spaces/line breaks (e.g. when copied from a messenger)
         let broken = format!("  {}\n{}  ", &s[..20], &s[20..]);
         assert_eq!(FriendCode::decode(&broken), Some(code));
-        assert!(FriendCode::decode("unsinn").is_none());
-        // in einer Einladung mit Text davor und danach
-        let invite = format!("Hey! Füge mich bei EasyTalk hinzu: {s} Bis gleich");
+        assert!(FriendCode::decode("nonsense").is_none());
+        // inside an invitation with text before and after
+        let invite = format!("Hey! Add me on EasyTalk: {s} See you");
         assert_eq!(FriendCode::decode(&invite).map(|c| c.id), Some(id.id));
     }
 
@@ -287,13 +287,13 @@ mod tests {
         let (a, l) = Identity::load_or_create(&path).unwrap();
         assert!(matches!(l, Loaded::Created));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains(&URL_SAFE_NO_PAD.encode(a.private)), "privater Schlüssel darf nicht im Klartext stehen");
+        assert!(!text.contains(&URL_SAFE_NO_PAD.encode(a.private)), "private key must not be stored in plain text");
         assert_eq!(Identity::from_private(a.private).id, a.id);
         let (b, l) = Identity::load_or_create(&path).unwrap();
         assert!(matches!(l, Loaded::Existing));
         assert_eq!(a.id, b.id);
 
-        // Datei von einem "anderen PC": versiegelte Daten lassen sich hier nicht öffnen
+        // file from "another PC": sealed data can't be opened here
         let fake = IdentityFile { sealed: Some(URL_SAFE_NO_PAD.encode([1u8; 120])), public: a.id.to_b58(), ..Default::default() };
         std::fs::write(&path, serde_json::to_string(&fake).unwrap()).unwrap();
         let (c, l) = Identity::load_or_create(&path).unwrap();
@@ -310,9 +310,9 @@ mod tests {
         assert_eq!(code.len(), 11);
         assert_eq!(parse_short_code(&code), Some(id.code_bits()));
         assert_eq!(parse_short_code(&code.to_lowercase().replace('-', " ")), Some(id.code_bits()));
-        assert!(parse_short_code("zu kurz").is_none());
-        assert!(parse_short_code("UUUUU-UUUUU").is_none(), "U gehört nicht zum Alphabet");
-        // verschiedene Schlüssel -> (praktisch immer) verschiedene Codes
+        assert!(parse_short_code("too short").is_none());
+        assert!(parse_short_code("UUUUU-UUUUU").is_none(), "U is not part of the alphabet");
+        // different keys -> (practically always) different codes
         assert_ne!(Identity::generate().id.code_bits(), id.code_bits());
     }
 

@@ -1,14 +1,14 @@
-//! Kleine Hilfsfunktionen.
+//! Small helper functions.
 
 pub const MAX_NAME_LEN: usize = 32;
 
-/// Unsichtbare Richtungs-Steuerzeichen. Damit lässt sich Text optisch umdrehen
-/// (z. B. "rechnungfdp.exe" mit unsichtbarem U+202E sieht aus wie "rechnungexe.pdf") – immer entfernen.
+/// Invisible direction control characters. They can visually reverse text
+/// (e.g. "invoicefdp.exe" with an invisible U+202E looks like "invoiceexe.pdf") – always remove them.
 fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{061C}')
 }
 
-/// Bereinigt einen Anzeigenamen (Steuerzeichen raus, Länge begrenzen).
+/// Cleans a display name (removes control characters, limits the length).
 pub fn clean_name(s: &str) -> String {
     let s: String = s
         .chars()
@@ -18,7 +18,7 @@ pub fn clean_name(s: &str) -> String {
     s.trim().to_string()
 }
 
-/// Bereinigt Chat-Text (Zeilenumbrüche erlaubt, sonst keine Steuerzeichen).
+/// Cleans chat text (line breaks allowed, otherwise no control characters).
 pub fn clean_text(s: &str) -> String {
     let s: String = s
         .chars()
@@ -28,8 +28,8 @@ pub fn clean_text(s: &str) -> String {
     s.trim().to_string()
 }
 
-/// Sicherer Dateiname aus einem fremden Vorschlag: kein Pfad, keine reservierten
-/// Zeichen/Namen, keine versteckten Richtungszeichen, begrenzte Länge.
+/// Safe file name from someone else's suggestion: no path, no reserved
+/// characters/names, no hidden direction characters, limited length.
 pub fn clean_file_name(s: &str) -> String {
     let base = s.rsplit(['/', '\\']).next().unwrap_or("");
     let mut out: String = base
@@ -39,7 +39,7 @@ pub fn clean_file_name(s: &str) -> String {
         .collect();
     out = out.trim().trim_end_matches(['.', ' ']).trim_start_matches('.').to_string();
     if out.is_empty() {
-        return "Datei".into();
+        return tr!("Datei", "file").into();
     }
     let stem = out.split('.').next().unwrap_or("").to_ascii_uppercase();
     let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
@@ -50,17 +50,17 @@ pub fn clean_file_name(s: &str) -> String {
     out
 }
 
-/// Dateiendung (klein geschrieben), z. B. "png".
+/// File extension (lower case), e.g. "png".
 pub fn file_ext(name: &str) -> String {
     name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// Bildformate, die im Chat angezeigt werden.
+/// Image formats shown in the chat.
 pub fn is_image_name(name: &str) -> bool {
     matches!(file_ext(name).as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp")
 }
 
-/// Dateien, die beim Öffnen Programme ausführen können.
+/// Files that can run programs when opened.
 pub fn is_risky_file(name: &str) -> bool {
     matches!(
         file_ext(name).as_str(),
@@ -70,7 +70,7 @@ pub fn is_risky_file(name: &str) -> bool {
     )
 }
 
-/// Lesbare Größe, z. B. "3,4 MB".
+/// Human-readable size, e.g. "3.4 MB".
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut v = bytes as f64;
@@ -98,7 +98,7 @@ pub fn clock_time() -> String {
     chrono::Local::now().format("%H:%M").to_string()
 }
 
-/// Initialen aus einem Namen ("Max Mustermann" -> "MM").
+/// Initials from a name ("Max Mustermann" -> "MM").
 pub fn initials(name: &str) -> String {
     let mut out = String::new();
     for w in name.split_whitespace().take(2) {
@@ -113,7 +113,7 @@ pub fn initials(name: &str) -> String {
     }
 }
 
-/// Fügt Adressen hinzu (neueste zuerst), ohne Duplikate, begrenzt.
+/// Adds addresses (newest first), without duplicates, limited.
 pub fn merge_addrs(list: &mut Vec<String>, new: impl IntoIterator<Item = String>) {
     for a in new {
         let a = a.trim().to_string();
@@ -142,12 +142,12 @@ mod tests {
     fn file_names_are_made_safe() {
         assert_eq!(clean_file_name("..\\..\\Windows\\system32\\evil.dll"), "evil.dll");
         assert_eq!(clean_file_name("/etc/passwd"), "passwd");
-        assert_eq!(clean_file_name("rechnung\u{202E}fdp.exe"), "rechnungfdp.exe");
+        assert_eq!(clean_file_name("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
         assert_eq!(clean_file_name("CON.txt"), "_CON.txt");
         assert_eq!(clean_file_name("a<b>:c?.txt. . "), "abc.txt");
-        assert_eq!(clean_file_name(".."), "Datei");
+        assert!(!clean_file_name("..").is_empty());
         assert!(is_risky_file("Setup.EXE"));
-        assert!(!is_risky_file("foto.jpg"));
+        assert!(!is_risky_file("photo.jpg"));
         assert!(is_image_name("x.JPEG"));
         assert_eq!(clean_name("Max\u{202E}nomiS"), "MaxnomiS");
     }

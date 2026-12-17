@@ -1,4 +1,4 @@
-//! Nachrichten, die zwischen zwei Peers über den verschlüsselten Kanal laufen.
+//! Messages exchanged between two peers over the encrypted channel.
 
 use crate::identity::PeerId;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -6,16 +6,16 @@ use std::fmt;
 
 pub const PROTOCOL_VERSION: u32 = 3;
 pub const MAX_TEXT_LEN: usize = 4000;
-/// Nutzdaten pro Dateistück (passt in einen Noise-Frame).
+/// Payload per file chunk (fits into one Noise frame).
 pub const FILE_CHUNK: usize = 48 * 1024;
-/// Größte Datei, die angeboten/angenommen wird.
+/// Largest file that is offered/accepted.
 pub const MAX_FILE_SIZE: u64 = 8 * 1024 * 1024 * 1024;
-/// Bilder bis zu dieser Größe werden automatisch geladen und im Chat angezeigt.
+/// Images up to this size are loaded automatically and shown in the chat.
 pub const IMAGE_AUTO_MAX: u64 = 12 * 1024 * 1024;
-/// Größtes Bild der Bildschirmübertragung (JPEG).
+/// Largest screen sharing frame (JPEG).
 pub const MAX_SCREEN_FRAME: usize = 3 * 1024 * 1024;
 
-/// ID einer Gruppe (zufällig erzeugt).
+/// ID of a group (randomly generated).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GroupId(pub [u8; 16]);
 
@@ -58,7 +58,7 @@ impl<'de> Deserialize<'de> for GroupId {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         if d.is_human_readable() {
             let s = String::deserialize(d)?;
-            GroupId::from_hex(&s).ok_or_else(|| serde::de::Error::custom("ungültige GroupId"))
+            GroupId::from_hex(&s).ok_or_else(|| serde::de::Error::custom("invalid GroupId"))
         } else {
             Ok(GroupId(<[u8; 16]>::deserialize(d)?))
         }
@@ -68,9 +68,9 @@ impl<'de> Deserialize<'de> for GroupId {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct MemberInfo {
     pub id: PeerId,
-    /// Der von der Person selbst gewählte Name.
+    /// The name the person chose themselves.
     pub name: String,
-    /// Zuletzt bekannte Adressen (damit sich Mitglieder, die keine Freunde sind, finden).
+    /// Last known addresses (so that members who aren't friends can find each other).
     pub addrs: Vec<String>,
 }
 
@@ -79,7 +79,7 @@ pub struct GroupInfo {
     pub id: GroupId,
     pub name: String,
     pub members: Vec<MemberInfo>,
-    /// Zeitstempel (ms) der letzten Änderung – die neuere Version gewinnt.
+    /// Timestamp (ms) of the last change – the newer version wins.
     pub version: u64,
 }
 
@@ -91,20 +91,20 @@ impl GroupInfo {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum Wire {
-    /// Erste Nachricht nach dem Handshake.
+    /// First message after the handshake.
     Hello {
         version: u32,
         name: String,
         avatar: Option<Vec<u8>>,
         port: u16,
         addrs: Vec<String>,
-        /// Unter welcher Adresse wir die Gegenseite sehen (z. B. öffentliche IP:Port
-        /// hinter einem Router) – so lernt jeder seine eigene öffentliche Adresse.
+        /// The address under which we see the other side (e.g. public IP:port
+        /// behind a router) – this way everyone learns their own public address.
         seen: Option<String>,
     },
     Ping,
     Pong,
-    /// Name oder Profilbild hat sich geändert.
+    /// Name or profile picture changed.
     Profile { name: String, avatar: Option<Vec<u8>> },
 
     FriendRequest { name: String },
@@ -121,44 +121,44 @@ pub enum Wire {
     CallJoin { call_id: u64, group_id: Option<GroupId> },
     CallDecline { call_id: u64 },
     CallLeave { call_id: u64 },
-    /// 20 ms Audio (16 kHz mono, G.711 µ-law).
+    /// 20 ms of audio (16 kHz mono, G.711 µ-law).
     Audio { call_id: u64, seq: u32, data: Vec<u8> },
 
-    // ---- Verbindung über einen gemeinsamen Freund (wird vom Netzwerk behandelt)
-    /// Bitte an einen Freund: verbinde mich mit `target`.
+    // ---- connection through a mutual friend (handled by the network layer)
+    /// Request to a friend: connect me with `target`.
     RelayConnect { circuit: u64, target: PeerId },
-    /// Vom Vermittler an das Ziel: `from` möchte sich über mich verbinden.
+    /// From the relay to the target: `from` wants to connect through me.
     RelayIncoming { circuit: u64, from: PeerId },
-    /// Weitergeleitete Bytes. Darin läuft eine eigene Noise-Sitzung zwischen den
-    /// beiden Endpunkten – der Vermittler sieht nur verschlüsselte Daten.
+    /// Relayed bytes. A separate Noise session runs inside them between the
+    /// two endpoints – the relay only sees encrypted data.
     RelayData { circuit: u64, data: Vec<u8> },
     RelayClose { circuit: u64 },
-    /// Über eine weitergeleitete Verbindung: jetzt gleichzeitig direkt verbinden
-    /// (TCP-Hole-Punching), mit diesen aktuellen Adressen.
+    /// Over a relayed connection: now connect directly at the same time
+    /// (TCP hole punching), using these current addresses.
     Punch { addrs: Vec<String>, reply: bool },
 
-    // ---- Suche nach einem kurzen Code (ohne Server, über Freunde weitergereicht)
-    /// "Wer hat diesen Code?" – wird bis zu `ttl` Mal weitergegeben.
+    // ---- search for a short code (no server, passed on through friends)
+    /// "Who has this code?" – passed on up to `ttl` times.
     Find { query: u64, code: u64, ttl: u8 },
-    /// Antwort der gesuchten Person selbst; läuft den Weg der Anfrage zurück.
+    /// Answer from the searched person themselves; travels back along the request's path.
     Found { query: u64, id: PeerId, name: String, addrs: Vec<String> },
 
-    // ---- Dateien und Bilder (nur an erreichbare Freunde/Gruppenmitglieder)
-    /// Angebot; die Daten fließen erst nach `FileAccept`.
+    // ---- files and images (only to available friends/group members)
+    /// Offer; the data only flows after `FileAccept`.
     FileOffer { file_id: u64, group_id: Option<GroupId>, name: String, size: u64, image: bool },
     FileAccept { file_id: u64 },
-    /// Ablehnen (Empfänger) bzw. Abbrechen (beide Seiten).
+    /// Decline (recipient) or cancel (either side).
     FileCancel { file_id: u64 },
-    /// Teil einer Datei – lückenlos in Reihenfolge.
+    /// Part of a file – contiguous and in order.
     FileChunk { file_id: u64, offset: u64, data: Vec<u8> },
-    /// Alles gesendet; SHA-256 über den ganzen Inhalt zur Prüfung.
+    /// Everything sent; SHA-256 over the whole content for verification.
     FileDone { file_id: u64, sha256: [u8; 32] },
 
-    // ---- Bildschirmübertragung (innerhalb eines Anrufs)
+    // ---- screen sharing (within a call)
     ScreenStart { call_id: u64, width: u32, height: u32, fps: u8 },
     ScreenStop { call_id: u64 },
-    /// Zuschauen an/aus – Bilder gehen nur an Zuschauer.
+    /// Watching on/off – frames only go to viewers.
     ScreenWatch { call_id: u64, watch: bool },
-    /// Ein Bild (JPEG).
+    /// One frame (JPEG).
     ScreenFrame { call_id: u64, seq: u32, jpeg: Vec<u8> },
 }

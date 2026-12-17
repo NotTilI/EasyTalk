@@ -1,10 +1,10 @@
-//! Selbst gezeichnete Vektor-Icons (keine Icon-Fonts oder fremden Grafiken).
+//! Hand-drawn vector icons (no icon fonts or third-party graphics).
 
 use egui::epaint::{PathShape, PathStroke};
 use egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui};
 use std::f32::consts::{PI, TAU};
 
-#[allow(dead_code)] // vollständiges Icon-Set, nicht alle überall genutzt
+#[allow(dead_code)] // complete icon set, not all of them are used everywhere
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
     Phone,
@@ -155,13 +155,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.circle_filled(p(0.66, 0.36), 0.065 * w, color);
         }
         Icon::Paperclip => {
-            // äußere Schleife: rechts runter, unten herum, links hoch, oben herum
+            // outer loop: down on the right, around the bottom, up on the left, around the top
             let mut outer = vec![p(0.66, 0.36)];
             outer.extend(arc(0.5, 0.68, 0.16, 0.16, 0.0, PI));
             outer.extend(arc(0.5, 0.3, 0.16, 0.16, PI, TAU));
             outer.push(p(0.66, 0.36));
             poly(outer, false);
-            // innere Schleife
+            // inner loop
             let mut inner = vec![p(0.56, 0.38)];
             inner.extend(arc(0.5, 0.66, 0.06, 0.06, 0.0, PI));
             inner.push(p(0.44, 0.42));
@@ -179,7 +179,7 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             if icon == Icon::ScreenOff {
                 slash();
             } else {
-                // Pfeil nach oben: "teilen"
+                // arrow up: "share"
                 line(p(0.5, 0.58), p(0.5, 0.3));
                 poly(vec![p(0.39, 0.4), p(0.5, 0.29), p(0.61, 0.4)], false);
             }
@@ -231,7 +231,7 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     }
 }
 
-/// Telefonhörer (gefüllt), um `rot` um die Mitte gedreht.
+/// Phone handset (filled), rotated by `rot` around the center.
 fn handset(painter: &Painter, rect: Rect, color: Color32, rot: f32) {
     let w = rect.width();
     let c = rect.center();
@@ -240,7 +240,7 @@ fn handset(painter: &Painter, rect: Rect, color: Color32, rot: f32) {
         let (dx, dy) = ((x - 0.5) * w, (y - 0.5) * w);
         pos2(c.x + dx * cr - dy * sr, c.y + dx * sr + dy * cr)
     };
-    // Bügel
+    // handle
     let pts: Vec<Pos2> = (0..=24)
         .map(|i| {
             let a = (200.0 + 140.0 * i as f32 / 24.0).to_radians();
@@ -248,7 +248,7 @@ fn handset(painter: &Painter, rect: Rect, color: Color32, rot: f32) {
         })
         .collect();
     painter.add(Shape::Path(PathShape::line(pts, PathStroke::new(0.15 * w, color))));
-    // Hör- und Sprechmuschel
+    // earpiece and mouthpiece
     for cx in [0.21, 0.79] {
         let (hw, hh) = (0.12, 0.08);
         let corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)];
@@ -260,7 +260,7 @@ fn handset(painter: &Painter, rect: Rect, color: Color32, rot: f32) {
     }
 }
 
-/// Mondsichel als geschlossener Umriss.
+/// Crescent moon as a closed outline.
 fn crescent(p: &impl Fn(f32, f32) -> Pos2) -> Vec<Pos2> {
     let (ax, ay, ar) = (0.5f32, 0.52f32, 0.34f32);
     let (bx, by, br) = (0.68f32, 0.36f32, 0.28f32);
@@ -273,7 +273,7 @@ fn crescent(p: &impl Fn(f32, f32) -> Pos2) -> Vec<Pos2> {
                 (pt, keep(pt.0, pt.1))
             })
             .collect();
-        // zusammenhängenden Bogen ab dem ersten "behalten" nach einer Lücke
+        // contiguous arc from the first "keep" after a gap
         let start = (0..n).find(|&i| flags[i].1 && !flags[(i + n - 1) % n].1).unwrap_or(0);
         (0..n).map(|k| flags[(start + k) % n]).take_while(|f| f.1).map(|f| f.0).collect()
     };
@@ -288,7 +288,7 @@ fn crescent(p: &impl Fn(f32, f32) -> Pos2) -> Vec<Pos2> {
     outer.into_iter().chain(inner).map(|(x, y)| p(x, y)).collect()
 }
 
-/// Runder Icon-Button mit Hover-Hintergrund.
+/// Round icon button with a hover background.
 pub fn button(ui: &mut Ui, icon: Icon, size: f32, color: Color32, hover_bg: Color32, tooltip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let resp = resp.on_hover_text(tooltip).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -302,7 +302,7 @@ pub fn button(ui: &mut Ui, icon: Icon, size: f32, color: Color32, hover_bg: Colo
     resp
 }
 
-/// Gefüllter runder Button (z. B. Anruf annehmen/auflegen).
+/// Filled round button (e.g. accept/end a call).
 pub fn round_button(ui: &mut Ui, icon: Icon, size: f32, fill: Color32, fill_hover: Color32, fg: Color32, tooltip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let resp = resp.on_hover_text(tooltip).on_hover_cursor(egui::CursorIcon::PointingHand);

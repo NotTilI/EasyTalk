@@ -1,4 +1,4 @@
-//! Farbpaletten für Dark- und Light-Mode.
+//! Color palettes for dark and light mode.
 
 use crate::store::ThemeChoice;
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle};
@@ -80,7 +80,7 @@ pub fn palette(theme: ThemeChoice) -> Palette {
     }
 }
 
-/// Überträgt die Palette auf den egui-Stil.
+/// Applies the palette to the egui style.
 pub fn apply(ctx: &egui::Context, theme: ThemeChoice) {
     let p = palette(theme);
     let mut v = if p.dark { egui::Visuals::dark() } else { egui::Visuals::light() };

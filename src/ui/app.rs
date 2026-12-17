@@ -1,4 +1,4 @@
-//! Hauptfenster: links Freunde/Chats, in der Mitte Chat- und Anruffenster.
+//! Main window: friends/chats on the left, chat and call window in the center.
 
 use super::icons::{self, Icon};
 use super::theme::{self, Palette};
@@ -65,18 +65,18 @@ enum Dialog {
     ShareScreen { monitors: Result<Vec<Monitor>, String>, sel: usize, quality: Quality, fps: u8 },
 }
 
-/// Großansicht über dem ganzen Fenster.
+/// Large view covering the whole window.
 #[derive(Clone, Copy, PartialEq)]
 enum Viewer {
     Image(u64),
-    /// `None` = eigene Übertragung
+    /// `None` = own stream
     Stream(Option<PeerId>),
 }
 
 enum SaveTarget {
-    /// Eingehende Datei annehmen und hierhin speichern.
+    /// Accept an incoming file and save it here.
     Accept(PeerId, u64),
-    /// Bild aus dem Chat speichern.
+    /// Save an image from the chat.
     Bytes(Arc<Vec<u8>>),
 }
 
@@ -144,14 +144,14 @@ pub struct App {
     devices: (Vec<String>, Vec<String>),
     onboarding_name: String,
     focus_composer: bool,
-    /// In der Zwischenablage erkannter Freundescode: (Text, Name der Person).
+    /// Friend code detected in the clipboard: (text, person's name).
     clip_offer: Option<(String, String)>,
-    /// Zuletzt geprüfter Inhalt der Zwischenablage (nicht doppelt anbieten).
+    /// Last checked clipboard content (don't offer twice).
     clip_checked: String,
     was_focused: bool,
-    /// Bilder im Chat (Datei-ID -> Textur; None = nicht darstellbar).
+    /// Images in the chat (file ID -> texture; None = cannot be displayed).
     img_tex: HashMap<u64, Option<TextureHandle>>,
-    /// Bildschirmübertragungen (None = eigene) -> Textur + Bildversion.
+    /// Screen sharing streams (None = own) -> texture + frame version.
     stream_tex: HashMap<Option<PeerId>, (TextureHandle, u64)>,
     focused_stream: Option<Option<PeerId>>,
     viewer: Option<Viewer>,
@@ -161,7 +161,7 @@ pub struct App {
     update: UpdateUi,
 }
 
-/// Ablauf des Updates in der Oberfläche.
+/// Update flow in the UI.
 enum UpdateUi {
     None,
     Checking(Receiver<Result<Option<crate::update::Release>, String>>),
@@ -173,8 +173,8 @@ enum UpdateUi {
     },
 }
 
-/// Bereitet ausgewählte Dateien zum Senden vor. Bilder (bis zur Auto-Grenze)
-/// werden gelesen, damit sie im Chat als Vorschau erscheinen.
+/// Prepares chosen files for sending. Images (up to the auto limit)
+/// are read so they appear as a preview in the chat.
 fn pending_from_paths(paths: Vec<PathBuf>) -> (Vec<PendingFile>, Vec<String>) {
     let mut files = Vec::new();
     let mut errors = Vec::new();
@@ -206,7 +206,7 @@ fn pending_from_paths(paths: Vec<PathBuf>) -> (Vec<PendingFile>, Vec<String>) {
     (files, errors)
 }
 
-/// Bild aus der Zwischenablage als PNG.
+/// Image from the clipboard as PNG.
 fn pending_from_clipboard() -> Option<PendingFile> {
     let img = arboard::Clipboard::new().ok()?.get_image().ok()?;
     let rgba = image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())?;
@@ -217,7 +217,7 @@ fn pending_from_clipboard() -> Option<PendingFile> {
     Some(PendingFile { name, size: data.len() as u64, source: FileSource::Memory(data.clone()), image: Some(data) })
 }
 
-/// Zeigt eine Datei im Dateimanager (führt sie nie aus).
+/// Shows a file in the file manager (never runs it).
 fn reveal_in_folder(path: &std::path::Path) {
     #[cfg(windows)]
     {
@@ -231,8 +231,8 @@ fn reveal_in_folder(path: &std::path::Path) {
     }
 }
 
-/// Wurde gerade Strg+V gedrückt? (egui meldet das nicht, wenn nur ein Bild in der
-/// Zwischenablage liegt.)
+/// Was Ctrl+V just pressed? (egui doesn't report it when only an image is
+/// on the clipboard.)
 #[cfg(windows)]
 fn ctrl_v_down() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
@@ -244,12 +244,12 @@ fn ctrl_v_down() -> bool {
     false
 }
 
-/// Text aus der Zwischenablage (ohne Fehler, wenn sie leer/kein Text ist).
+/// Text from the clipboard (no error if it is empty or not text).
 fn read_clipboard() -> Option<String> {
     arboard::Clipboard::new().ok()?.get_text().ok()
 }
 
-/// "Erreichbar" in der aktuellen Sprache.
+/// "Available" in the current language.
 fn available_label() -> &'static str {
     tr!("Erreichbar", "Available")
 }
@@ -257,7 +257,7 @@ fn available_label() -> &'static str {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, core: Arc<Mutex<Core>>) -> Self {
         let ctx = &cc.egui_ctx;
-        let load = |name: &str, bytes: &[u8]| widgets::load_texture(ctx, name, bytes).expect("eingebettetes Asset");
+        let load = |name: &str, bytes: &[u8]| widgets::load_texture(ctx, name, bytes).expect("embedded asset");
         Self {
             core,
             tab: Tab::Friends,
@@ -287,8 +287,8 @@ impl App {
         }
     }
 
-    /// Im Hintergrund nach einer neuen Version suchen (nicht in Debug-Builds,
-    /// außer zum Testen mit `EASYTALK_UPDATE_TEST`).
+    /// Search for a new version in the background (not in debug builds,
+    /// except for testing with `EASYTALK_UPDATE_TEST`).
     pub fn start_update_check(&mut self) {
         let enabled = self.core.lock().store.config.settings.update_check;
         let allowed = !cfg!(debug_assertions) || std::env::var_os("EASYTALK_UPDATE_TEST").is_some();
@@ -306,7 +306,7 @@ impl App {
     }
 
     fn update_ui(&mut self, ctx: &egui::Context, core: &mut Core, pal: &Palette) {
-        // Ergebnisse abholen
+        // collect results
         match &self.update {
             UpdateUi::Checking(rx) => match rx.try_recv() {
                 Ok(Ok(Some(rel))) => self.update = UpdateUi::Offer(rel),
@@ -399,7 +399,7 @@ impl App {
         }
     }
 
-    /// Hat jemand einen Freundescode kopiert (z. B. aus einer Nachricht)? Dann anbieten.
+    /// Did someone copy a friend code (e.g. from a message)? Then offer it.
     fn check_clipboard(&mut self, core: &Core) {
         let Some(text) = read_clipboard() else { return };
         if text == self.clip_checked || text.len() > 4000 {
@@ -407,7 +407,7 @@ impl App {
         }
         self.clip_checked = text.clone();
         let t = text.trim();
-        // kurzer Code nur in genau dieser Form (XXXXX-XXXXX), sonst zu viele Fehltreffer
+        // short code only in exactly this form (XXXXX-XXXXX), otherwise too many false hits
         if t.len() == 11 && t.as_bytes()[5] == b'-' && offer_valid(core, t) {
             self.clip_offer = Some((t.to_string(), trf!("Code {t} kopiert – jetzt hinzufügen?", "Code {t} copied – add now?")));
         } else if let Ok(c) = core.preview_code(&text) {
@@ -416,7 +416,7 @@ impl App {
         }
     }
 
-    // ------------------------------------------------------------ Texturen
+    // ------------------------------------------------------------ textures
 
     fn peer_tex(&mut self, ctx: &egui::Context, core: &Core, id: &PeerId) -> TextureId {
         if *id == core.me {
@@ -445,7 +445,7 @@ impl App {
         }
     }
 
-    // ------------------------------------------------------------ Sidebar
+    // ------------------------------------------------------------ sidebar
 
     fn sidebar(&mut self, ui: &mut Ui, core: &Core, pal: &Palette, acts: &mut Vec<Action>) {
         egui::TopBottomPanel::bottom("user_panel")
@@ -491,7 +491,7 @@ impl App {
             acts.push(Action::Open(Dialog::AddFriend { code: String::new(), nickname: String::new() }));
         }
 
-        // Freundescode in der Zwischenablage erkannt
+        // friend code detected in the clipboard
         if let Some((code, message)) = self.clip_offer.clone() {
             if offer_valid(core, &code) {
                 ui.add_space(2.0);
@@ -684,7 +684,7 @@ impl App {
             });
         }
 
-        // Direktnachrichten: Freunde mit Verlauf in dieser Sitzung
+        // direct messages: friends with history in this session
         let mut dms: Vec<(PeerId, u64)> = core
             .store
             .config
@@ -821,7 +821,7 @@ impl App {
         });
     }
 
-    // ------------------------------------------------------------ Mitte
+    // ------------------------------------------------------------ center
 
     fn welcome(&mut self, ui: &mut Ui, core: &Core, pal: &Palette, acts: &mut Vec<Action>) {
         ui.vertical_centered(|ui| {
@@ -864,7 +864,7 @@ impl App {
 
     fn chat_view(&mut self, ui: &mut Ui, core: &Core, key: ChatKey, pal: &Palette, acts: &mut Vec<Action>) {
         let ctx = ui.ctx().clone();
-        // ---- Kopfzeile
+        // ---- header
         egui::TopBottomPanel::top("chat_header")
             .frame(Frame::NONE.fill(pal.bg_header).inner_margin(Margin::symmetric(16, 10)))
             .show_inside(ui, |ui| {
@@ -940,13 +940,13 @@ impl App {
                 });
             });
 
-        // ---- Eingabe
+        // ---- input
         egui::TopBottomPanel::bottom("composer")
             .frame(Frame::NONE.fill(pal.bg_main).inner_margin(Margin { left: 16, right: 16, top: 6, bottom: 14 }))
             .show_separator_line(false)
             .show_inside(ui, |ui| self.composer(ui, core, key, pal, acts));
 
-        // ---- Anruf
+        // ---- call
         let call_here = core.call.as_ref().filter(|c| c.key() == Some(key));
         if call_here.is_some() {
             egui::TopBottomPanel::top("call_panel")
@@ -977,7 +977,7 @@ impl App {
             }
         }
 
-        // ---- Nachrichten
+        // ---- messages
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(pal.bg_main).inner_margin(Margin { left: 8, right: 8, top: 0, bottom: 0 }))
             .show_inside(ui, |ui| self.messages(ui, core, key, pal, acts));
@@ -1078,7 +1078,7 @@ impl App {
         });
     }
 
-    /// Holt das neueste Bild einer Übertragung (None = eigene) in eine Textur.
+    /// Fetches the newest frame of a stream (None = own) into a texture.
     fn stream_texture(&mut self, ctx: &egui::Context, core: &Core, who: Option<PeerId>) -> Option<TextureHandle> {
         let seen = self.stream_tex.get(&who).map(|(_, v)| *v).unwrap_or(0);
         let to_image = |f: &crate::screen::Frame| (egui::ColorImage::from_rgba_unmultiplied([f.width, f.height], &f.rgba), f.version);
@@ -1110,7 +1110,7 @@ impl App {
         v
     }
 
-    /// Bildschirmübertragungen im Anruf.
+    /// Screen sharing streams in the call.
     fn stream_area(&mut self, ui: &mut Ui, core: &Core, pal: &Palette, acts: &mut Vec<Action>) {
         let Some(call) = &core.call else { return };
         let sharers = Self::sharers(core);
@@ -1172,7 +1172,7 @@ impl App {
         if resp.double_clicked() {
             acts.push(Action::View(Viewer::Stream(focus)));
         }
-        // Beschriftung unten links
+        // label bottom left
         let info = match focus {
             None => {
                 let s = call.my_share.unwrap_or(crate::core::MyShare { fps: 0, width: 0, height: 0 });
@@ -1194,7 +1194,7 @@ impl App {
         let chip = Rect::from_min_size(rect.left_bottom() + vec2(8.0, -30.0), galley.size() + vec2(14.0, 8.0));
         painter.rect_filled(chip, 6, Color32::from_black_alpha(160));
         painter.galley(chip.min + vec2(7.0, 4.0), galley, Color32::WHITE);
-        // Knöpfe oben rechts
+        // buttons top right
         let mut btn_x = rect.right() - 40.0;
         let mut overlay_button = |icon: Icon, tip: &str, salt: &str| -> bool {
             let b = Rect::from_min_size(egui::pos2(btn_x, rect.top() + 8.0), vec2(32.0, 32.0));
@@ -1216,7 +1216,7 @@ impl App {
         ui.add_space(8.0);
     }
 
-    /// Großansicht eines Bildes oder einer Übertragung über dem ganzen Fenster.
+    /// Large view of an image or a stream covering the whole window.
     fn viewer(&mut self, ctx: &egui::Context, core: &Core, acts: &mut Vec<Action>) {
         let Some(v) = self.viewer else { return };
         let tex = match v {
@@ -1352,7 +1352,7 @@ impl App {
             });
     }
 
-    /// Datei oder Bild in einer Nachricht.
+    /// File or image in a message.
     fn attachment_view(&mut self, ui: &mut Ui, core: &Core, m: &ChatMessage, a: &Attachment, pal: &Palette, acts: &mut Vec<Action>) {
         let mine = m.from == Some(core.me);
         let from = m.from.unwrap_or(core.me);
@@ -1388,7 +1388,7 @@ impl App {
                     }
                     return;
                 }
-                // nicht darstellbar: weiter als normale Datei
+                // cannot be displayed: continue as a normal file
             } else if matches!(a.state, FileState::Transferring | FileState::Waiting) {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0));
@@ -1608,7 +1608,7 @@ impl App {
         });
     }
 
-    // ------------------------------------------------------------ Dialoge
+    // ------------------------------------------------------------ dialogs
 
     fn dialogs(&mut self, ctx: &egui::Context, core: &Core, pal: &Palette, acts: &mut Vec<Action>) {
         if self.dialog.is_none() {
@@ -1655,7 +1655,7 @@ impl App {
                             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter)),
                     );
                     focus_once(ui, &rc);
-                    // Ergebnis: gefundene Person oder Fehlermeldung
+                    // result: found person or error message
                     let person: Option<FriendCode> = match classify(code) {
                         AddInput::Empty => None,
                         AddInput::Long => match core.preview_code(code) {
@@ -1685,7 +1685,7 @@ impl App {
                     ui.label(RichText::new(keep_hint).size(11.5).color(pal.text_faint));
                     let ok = person.is_some();
                     let enter = submitted(ui, &r) || (rc.has_focus() && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift));
-                    // hat die Person uns schon angefragt, wird direkt angenommen
+                    // if the person already sent us a request, it is accepted directly
                     let label = if their_id.map(|id| core.requests.iter().any(|q| q.id == id)).unwrap_or(false) {
                         tr!("Annehmen", "Accept")
                     } else {
@@ -1998,7 +1998,7 @@ impl App {
         ctx.request_repaint_after(Duration::from_millis(500));
     }
 
-    // ------------------------------------------------------------ Aktionen
+    // ------------------------------------------------------------ actions
 
     fn apply(&mut self, ctx: &egui::Context, core: &mut Core, action: Action) {
         match action {
@@ -2018,7 +2018,7 @@ impl App {
             Action::ToggleMute => core.toggle_mute(),
             Action::ToggleDeafen => core.toggle_deafen(),
             Action::Open(Dialog::AddFriend { code, nickname }) => {
-                // leer geöffnet? Dann einen kopierten Code gleich übernehmen
+                // opened empty? Then take over a copied code right away
                 let code = if code.is_empty() {
                     read_clipboard().map(|t| t.trim().to_string()).filter(|t| t.len() <= 4000 && offer_valid(core, t)).unwrap_or_default()
                 } else {
@@ -2074,7 +2074,7 @@ impl App {
             Action::Send(key, text) => core.send_chat(key, &text),
             Action::CopyCode => {
                 let text = core.invite_text();
-                // eigene Einladung nicht gleich wieder als "erkannt" anbieten
+                // don't offer our own invitation as "detected" right away
                 self.clip_checked = text.clone();
                 ctx.copy_text(text);
                 core.toast(tr!("Einladung kopiert – schicke sie an deine Freunde", "Invitation copied – send it to your friends"), ToastKind::Success);
@@ -2222,7 +2222,7 @@ impl App {
         self.save_rx = Some((target, rx));
     }
 
-    /// Ergebnisse der Datei-Dialoge abholen.
+    /// Collect the results of the file dialogs.
     fn poll_transfer_dialogs(&mut self, core: &mut Core) {
         if let Some((key, rx)) = &self.pick_rx {
             match rx.try_recv() {
@@ -2238,7 +2238,7 @@ impl App {
         if let Some((_, rx)) = &self.save_rx {
             match rx.try_recv() {
                 Ok(path) => {
-                    let (target, _) = self.save_rx.take().expect("vorhanden");
+                    let (target, _) = self.save_rx.take().expect("present");
                     if let Some(path) = path {
                         match target {
                             SaveTarget::Accept(peer, file_id) => core.accept_file(peer, file_id, path),
@@ -2292,14 +2292,14 @@ impl eframe::App for App {
         let core_arc = self.core.clone();
         let mut guard = core_arc.lock();
         guard.window_focused = ctx.input(|i| i.focused);
-        // Fenster wurde (wieder) aktiv: Zwischenablage auf Freundescode prüfen
+        // window became active (again): check the clipboard for a friend code
         if guard.window_focused && !self.was_focused && !guard.my_name().is_empty() {
             self.check_clipboard(&guard);
         }
         self.was_focused = guard.window_focused;
         self.poll_file_dialog(&mut guard);
         self.poll_transfer_dialogs(&mut guard);
-        // Solange ein Datei-Dialog offen ist, regelmäßig nach dem Ergebnis sehen
+        // while a file dialog is open, check for the result regularly
         if self.file_rx.is_some() || self.pick_rx.is_some() || self.save_rx.is_some() {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
@@ -2312,7 +2312,7 @@ impl eframe::App for App {
         let mut acts: Vec<Action> = Vec::new();
         {
             let core: &Core = &guard;
-            // gewählter Chat existiert noch?
+            // does the selected chat still exist?
             let selected = core.selected.filter(|k| match k {
                 ChatKey::Direct(p) => core.store.config.friend(p).is_some(),
                 ChatKey::Group(g) => core.store.config.group(g).is_some(),
@@ -2353,7 +2353,7 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_millis(120));
             }
 
-            // Dateien per Drag & Drop in den offenen Chat
+            // files via drag & drop into the open chat
             let can_drop = selected.is_some() && self.dialog.is_none() && !core.my_name().is_empty();
             if can_drop && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
                 let screen = ctx.screen_rect();
@@ -2372,7 +2372,7 @@ impl eframe::App for App {
                 acts.push(Action::DropFiles(key, dropped));
             }
 
-            // Strg+V mit einem Bild in der Zwischenablage (Bildschirmfoto einfügen)
+            // Ctrl+V with an image on the clipboard (paste a screenshot)
             let v_down = core.window_focused && ctrl_v_down();
             if v_down && !self.paste_down && self.dialog.is_none() && self.viewer.is_none() {
                 let text_pasted = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
@@ -2384,7 +2384,7 @@ impl eframe::App for App {
             }
             self.paste_down = v_down;
 
-            // Bild-Texturen freigeben, deren Bilder nicht mehr im Speicher sind
+            // release image textures whose images are no longer in memory
             if ctx.cumulative_pass_nr().is_multiple_of(300) && !self.img_tex.is_empty() {
                 let live: std::collections::HashSet<u64> = core
                     .chats
@@ -2409,14 +2409,14 @@ impl eframe::App for App {
     }
 }
 
-// ---------------------------------------------------------------- Helfer
+// ---------------------------------------------------------------- helpers
 
-/// Was wurde ins Code-Feld eingegeben?
+/// What was entered in the code field?
 enum AddInput {
     Empty,
-    /// kurzer Code (muss erst gesucht werden)
+    /// short code (must be searched first)
     Short(u64),
-    /// Einladung bzw. langer Code (enthält ID und Adressen)
+    /// invitation or long code (contains ID and addresses)
     Long,
 }
 
@@ -2434,7 +2434,7 @@ fn classify(text: &str) -> AddInput {
     }
 }
 
-/// Lohnt es sich, diesen Code aus der Zwischenablage anzubieten?
+/// Is it worth offering this code from the clipboard?
 fn offer_valid(core: &Core, text: &str) -> bool {
     match classify(text) {
         AddInput::Empty => false,
@@ -2443,7 +2443,7 @@ fn offer_valid(core: &Core, text: &str) -> bool {
     }
 }
 
-/// Zeigt den Stand der Suche nach einem kurzen Code; startet sie bei Bedarf.
+/// Shows the state of a short code search; starts it if needed.
 fn short_code_status(ui: &mut Ui, core: &Core, bits: u64, pal: &Palette, acts: &mut Vec<Action>) -> Option<FriendCode> {
     use crate::core::FindState;
     let err = |ui: &mut Ui, text: String| {
@@ -2516,7 +2516,7 @@ fn members_line(total: usize, available: usize) -> String {
     trf!("{total} Mitglieder · {available} erreichbar", "{total} members · {available} available")
 }
 
-/// Warnt, wenn ein anderer Freund schon so heißt – Schutz vor Nachahmern.
+/// Warns if another friend already has this name – protection against impersonators.
 fn clash_warning(ui: &mut Ui, core: &Core, id: &PeerId, name: &str, pal: &Palette) {
     if let Some(existing) = core.name_clash(id, name) {
         ui.add_space(4.0);
@@ -2552,7 +2552,7 @@ fn list_row(ui: &mut Ui, height: f32, selected: bool, pal: &Palette) -> (Rect, e
     (rect, resp)
 }
 
-/// Avatar links, Name + Untertitel rechts daneben (abgeschnitten).
+/// Avatar on the left, name + subtitle to the right (truncated).
 #[allow(clippy::too_many_arguments)]
 fn paint_row_content(
     ui: &Ui,
@@ -2722,7 +2722,7 @@ fn settings_dialog(
         }
     });
     ui.separator();
-    // an kleine Fenster anpassen, damit die Knöpfe sichtbar bleiben
+    // fit small windows so the buttons stay visible
     let max_h = (ui.ctx().screen_rect().height() - 230.0).clamp(160.0, 500.0);
     ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
         ui.set_width(440.0);
@@ -2887,15 +2887,15 @@ fn device_combo(ui: &mut Ui, label: &str, value: &mut Option<String>, options: &
     });
 }
 
-/// Setzt den Fokus nur, wenn gerade kein anderes Feld fokussiert ist
-/// (sonst würde Enter den Fokus nie verlieren können).
+/// Sets the focus only if no other field is focused
+/// (otherwise Enter could never remove the focus).
 fn focus_once(ui: &Ui, r: &egui::Response) {
     if ui.memory(|m| m.focused().is_none()) {
         r.request_focus();
     }
 }
 
-/// Wurde in diesem einzeiligen Feld Enter gedrückt?
+/// Was Enter pressed in this single-line field?
 fn submitted(ui: &Ui, r: &egui::Response) -> bool {
     (r.lost_focus() || r.has_focus()) && ui.input(|i| i.key_pressed(Key::Enter))
 }

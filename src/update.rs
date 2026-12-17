@@ -1,9 +1,9 @@
-//! Updates: Beim Start wird auf GitHub nach einem neueren Release gesucht. Auf
-//! Wunsch wird die neue Version heruntergeladen, per SHA-256 geprüft, gegen die
-//! laufende Datei getauscht und neu gestartet.
+//! Updates: at startup, GitHub is checked for a newer release. If the user
+//! agrees, the new version is downloaded, verified with SHA-256, swapped with
+//! the running file and restarted.
 //!
-//! Das ist die einzige Verbindung zu einem Server – sie lässt sich in den
-//! erweiterten Einstellungen abschalten. Es werden keine Nutzerdaten gesendet.
+//! This is the only connection to a server – it can be turned off in the
+//! advanced settings. No user data is sent.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-/// Größter erlaubter Download.
+/// Largest allowed download.
 const MAX_DOWNLOAD: u64 = 300 * 1024 * 1024;
 
-/// Name der Programmdatei im Release (so benennt sie der Build-Workflow).
+/// Name of the program file in the release (as named by the build workflow).
 #[cfg(windows)]
 pub const ASSET: &str = "EasyTalk-windows-x64.exe";
 #[cfg(not(windows))]
@@ -50,7 +50,7 @@ struct GhAsset {
     size: u64,
 }
 
-/// Aktuelle Version. In Debug-Builds zum Testen per `EASYTALK_FAKE_VERSION` änderbar.
+/// Current version. In debug builds it can be changed for testing via `EASYTALK_FAKE_VERSION`.
 pub fn current_version() -> String {
     if cfg!(debug_assertions) {
         if let Ok(v) = std::env::var("EASYTALK_FAKE_VERSION") {
@@ -60,7 +60,7 @@ pub fn current_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// "owner/name" aus dem `repository`-Eintrag in Cargo.toml.
+/// "owner/name" from the `repository` entry in Cargo.toml.
 fn repo() -> Option<String> {
     let r = env!("CARGO_PKG_REPOSITORY");
     let s = r.strip_prefix("https://github.com/")?.trim_end_matches('/').trim_end_matches(".git");
@@ -93,18 +93,18 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
-/// Nur Dateien aus den Releases genau dieses Repos.
+/// Only files from the releases of exactly this repository.
 fn is_release_url(repo: &str, url: &str) -> bool {
     url.starts_with(&format!("https://github.com/{repo}/releases/download/"))
 }
 
-/// Gibt es eine neuere Version? (blockiert – im Hintergrund aufrufen)
+/// Is there a newer version? (blocking – call it in the background)
 pub fn check() -> Result<Option<Release>, String> {
     let Some(repo) = repo() else { return Ok(None) };
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let rel: GhRelease = match agent().get(&url).set("Accept", "application/vnd.github+json").call() {
         Ok(r) => r.into_json().map_err(|e| e.to_string())?,
-        // noch kein Release veröffentlicht
+        // no release published yet
         Err(ureq::Error::Status(404, _)) => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
@@ -130,7 +130,7 @@ pub fn check() -> Result<Option<Release>, String> {
     }))
 }
 
-/// Release-Notizen ohne Markdown-Zeichen (für die Anzeige als einfacher Text).
+/// Release notes without Markdown characters (shown as plain text).
 fn plain_notes(md: &str) -> String {
     let lines: Vec<String> = md
         .lines()
@@ -167,8 +167,8 @@ fn sibling(exe: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Lädt die neue Version, prüft sie und ersetzt die laufende Programmdatei.
-/// Gibt den Pfad der (neuen) Programmdatei zurück.
+/// Downloads the new version, verifies it and replaces the running program file.
+/// Returns the path of the (new) program file.
 pub fn install(rel: &Release, progress: &AtomicU64) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let failed = |e: &dyn std::fmt::Display| trf!("Update fehlgeschlagen: {e}", "Update failed: {e}");
@@ -213,7 +213,7 @@ pub fn install(rel: &Release, progress: &AtomicU64) -> Result<PathBuf, String> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755));
     }
-    // Die laufende Datei darf umbenannt (aber unter Windows nicht überschrieben) werden.
+    // The running file may be renamed (but on Windows not overwritten).
     let old = sibling(&exe, ".old");
     let _ = std::fs::remove_file(&old);
     if let Err(e) = std::fs::rename(&exe, &old) {
@@ -235,7 +235,7 @@ fn no_write_access(e: &std::io::Error) -> String {
     )
 }
 
-/// Reste eines früheren Updates entfernen.
+/// Remove leftovers of an earlier update.
 pub fn cleanup() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(sibling(&exe, ".old"));
@@ -243,7 +243,7 @@ pub fn cleanup() {
     }
 }
 
-/// Startet die neue Version (sie wartet, bis diese Instanz beendet ist).
+/// Starts the new version (it waits until this instance has exited).
 pub fn restart(exe: &Path) -> std::io::Result<()> {
     std::process::Command::new(exe).arg("--after-update").spawn().map(|_| ())
 }
@@ -258,7 +258,7 @@ mod tests {
         assert_eq!(parse_version("1.10"), Some((1, 10, 0)));
         assert_eq!(parse_version("v2.0.0-beta.1"), Some((2, 0, 0)));
         assert!(parse_version("v1.2.3.4").is_none());
-        assert!(parse_version("neu").is_none());
+        assert!(parse_version("new").is_none());
         assert!(parse_version("v1.10.0") > parse_version("v1.9.9"));
     }
 

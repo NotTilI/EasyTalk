@@ -1,5 +1,5 @@
-//! Lokale Speicherung: Profil, Freunde, Gruppen, Einstellungen.
-//! Nachrichtenverläufe werden bewusst NICHT gespeichert.
+//! Local storage: profile, friends, groups, settings.
+//! Message history is deliberately NOT stored.
 
 use crate::identity::PeerId;
 use crate::proto::{GroupId, GroupInfo};
@@ -16,19 +16,19 @@ pub enum ThemeChoice {
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FriendState {
-    /// Gegenseitig befreundet.
+    /// Mutual friends.
     Accepted,
-    /// Wir haben eine Anfrage gesendet, die noch nicht angenommen wurde.
+    /// We sent a request that has not been accepted yet.
     Outgoing,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Friend {
     pub id: PeerId,
-    /// Selbst vergebener Name (leer = Name der Person verwenden).
+    /// Name given by us (empty = use the person's own name).
     #[serde(default)]
     pub nickname: String,
-    /// Der Name, den die Person selbst gewählt hat.
+    /// The name the person chose themselves.
     pub their_name: String,
     #[serde(default)]
     pub addrs: Vec<String>,
@@ -55,7 +55,7 @@ pub struct Settings {
     pub upnp: bool,
     #[serde(default = "yes")]
     pub lan_discovery: bool,
-    /// Optionale feste Adresse (z. B. DynDNS-Name oder öffentliche IP mit Port-Weiterleitung).
+    /// Optional fixed address (e.g. dynamic DNS name or public IP with port forwarding).
     #[serde(default)]
     pub extra_addr: String,
     #[serde(default)]
@@ -64,22 +64,22 @@ pub struct Settings {
     pub output_device: Option<String>,
     #[serde(default = "yes")]
     pub sounds: bool,
-    /// Sprache der Oberfläche (None = Systemsprache).
+    /// UI language (None = system language).
     #[serde(default)]
     pub language: Option<crate::i18n::Lang>,
-    /// Verbindungen zwischen eigenen Freunden weiterleiten, wenn diese sich nicht
-    /// direkt erreichen (Ende-zu-Ende-verschlüsselt, wir sehen keine Inhalte).
+    /// Relay connections between our own friends if they can't reach each other
+    /// directly (end-to-end encrypted, we see no content).
     #[serde(default = "yes")]
     pub relay: bool,
-    /// Freunde dürfen mich über meinen kurzen Code finden.
+    /// Friends may find me by my short code.
     #[serde(default = "yes")]
     pub findable: bool,
-    /// Zuletzt gewählte Einstellungen der Bildschirmübertragung.
+    /// Last chosen screen sharing settings.
     #[serde(default)]
     pub screen_quality: crate::screen::Quality,
     #[serde(default = "default_fps")]
     pub screen_fps: u8,
-    /// Beim Start auf GitHub nach einer neuen Version suchen.
+    /// Check GitHub for a new version at startup.
     #[serde(default = "yes")]
     pub update_check: bool,
 }
@@ -123,8 +123,8 @@ pub struct Config {
     pub friends: Vec<Friend>,
     #[serde(default)]
     pub groups: Vec<GroupInfo>,
-    /// Verlassene Gruppen (ID -> Version beim Verlassen), damit sie nicht durch
-    /// alte Synchronisationen wieder auftauchen.
+    /// Left groups (ID -> version when leaving), so they don't reappear
+    /// through old synchronizations.
     #[serde(default)]
     pub left_groups: HashMap<String, u64>,
     #[serde(default)]
@@ -187,7 +187,7 @@ impl Store {
     }
 }
 
-/// Lädt ein Bild, schneidet es quadratisch zu und skaliert es auf 128x128 (PNG).
+/// Loads an image, crops it square and scales it to 128x128 (PNG).
 pub fn prepare_avatar(path: &Path) -> Result<Vec<u8>, String> {
     let img = image::open(path).map_err(|e| crate::trf!("Bild konnte nicht geladen werden: {e}", "Could not load image: {e}"))?;
     let (w, h) = (img.width(), img.height());

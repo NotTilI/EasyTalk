@@ -1,7 +1,7 @@
-//! Anwendungslogik: Freunde, Anfragen, Gruppen, Chats und Anrufe.
+//! Application logic: friends, requests, groups, chats, calls, files and screen sharing.
 //!
-//! `Core` wird zwischen UI-Thread und Event-Thread geteilt (`Arc<Mutex<Core>>`).
-//! Netzwerk-Ereignisse werden hier verarbeitet – auch wenn das Fenster minimiert ist.
+//! `Core` is shared between the UI thread and the event thread (`Arc<Mutex<Core>>`).
+//! Network events are processed here – even while the window is minimized.
 
 use crate::audio::{AudioCmd, AudioShared, Tone};
 use crate::identity::{FriendCode, PeerId};
@@ -25,11 +25,11 @@ const TOAST_TIME: Duration = Duration::from_secs(5);
 const FIND_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_GROUP_MEMBERS: usize = 32;
 const MAX_MESSAGES_PER_CHAT: usize = 2000;
-/// Offene Freundschaftsanfragen (Schutz vor Überflutung mit Wegwerf-Identitäten).
+/// Open friend requests (protection against floods of throwaway identities).
 const MAX_REQUESTS: usize = 50;
-/// Unbeantwortete Dateiangebote pro Absender.
+/// Unanswered file offers per sender.
 const MAX_PENDING_OFFERS: usize = 20;
-/// Höchstens so viel Speicher für Bilder im Chat; ältere werden freigegeben.
+/// At most this much memory for images in the chat; older ones are released.
 const IMAGE_MEMORY: usize = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -59,9 +59,9 @@ pub struct ChatMessage {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileState {
-    /// Eingehend: wartet auf deine Entscheidung.
+    /// Incoming: waiting for your decision.
     Offered,
-    /// Ausgehend: wartet auf Annahme.
+    /// Outgoing: waiting for acceptance.
     Waiting,
     Transferring,
     Done,
@@ -70,7 +70,7 @@ pub enum FileState {
     Cancelled,
 }
 
-/// Datei oder Bild in einer Nachricht. Bilddaten liegen nur im Speicher.
+/// File or image in a message. Image data is only kept in memory.
 #[derive(Clone, Debug)]
 pub struct Attachment {
     pub file_id: u64,
@@ -81,33 +81,33 @@ pub struct Attachment {
     pub bytes: u64,
     pub error: Option<String>,
     pub data: Option<Arc<Vec<u8>>>,
-    /// Eingehend: hier gespeichert.
+    /// Incoming: saved here.
     pub saved: Option<PathBuf>,
-    /// Gruppe, ausgehend: an wie viele fertig übertragen.
+    /// Group, outgoing: to how many it was transferred completely.
     pub done_count: usize,
 }
 
-/// Vom Nutzer ausgewählte Datei, bereit zum Senden.
+/// File chosen by the user, ready to send.
 #[derive(Clone)]
 pub struct PendingFile {
     pub name: String,
     pub size: u64,
     pub source: FileSource,
-    /// Bildvorschau (nur bei Bildern bis `IMAGE_AUTO_MAX`).
+    /// Image preview (only for images up to `IMAGE_AUTO_MAX`).
     pub image: Option<Arc<Vec<u8>>>,
 }
 
 struct OutgoingFile {
     key: ChatKey,
     source: FileSource,
-    /// Wem angeboten (noch offen oder in Übertragung).
+    /// Offered to whom (still open or transferring).
     targets: HashSet<PeerId>,
     active: HashSet<PeerId>,
     done: usize,
     failed: Option<String>,
 }
 
-/// Fremde Bildschirmübertragung im Anruf.
+/// Someone else's screen sharing in the call.
 #[derive(Clone, Copy, Debug)]
 pub struct StreamInfo {
     pub width: u32,
@@ -136,13 +136,13 @@ pub struct LivePeer {
     pub addrs: Vec<String>,
 }
 
-/// Suche nach einem kurzen Code.
+/// Search for a short code.
 pub enum FindState {
     Searching { query: u64, code: u64, since: Instant },
     Found { query: u64, code: u64, person: FriendCode },
-    /// Niemand hat sich gemeldet.
+    /// Nobody answered.
     NotFound { code: u64 },
-    /// Mehrere verschiedene Personen haben denselben Code – sicherheitshalber abgelehnt.
+    /// Several different people answered with the same code – rejected for safety.
     Ambiguous { code: u64 },
 }
 
@@ -164,7 +164,7 @@ pub struct FriendRequestIn {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CallPhase {
-    /// Ausgehender 1:1-Anruf, es klingelt noch.
+    /// Outgoing one-to-one call, still ringing.
     Ringing,
     Active,
 }
@@ -177,13 +177,13 @@ pub struct Call {
     pub phase: CallPhase,
     pub started: Instant,
     pub connected_at: Option<Instant>,
-    /// Eigene Bildschirmübertragung.
+    /// Own screen sharing.
     pub my_share: Option<MyShare>,
-    /// Wer bei mir zuschaut.
+    /// Who is watching me.
     pub viewers: BTreeSet<PeerId>,
-    /// Wer gerade seinen Bildschirm teilt.
+    /// Who is currently sharing their screen.
     pub streams: BTreeMap<PeerId, StreamInfo>,
-    /// Übertragungen, die ich ausgeblendet habe.
+    /// Streams I have hidden.
     pub hidden: BTreeSet<PeerId>,
 }
 
@@ -238,9 +238,9 @@ pub struct Core {
     pub call: Option<Call>,
     pub incoming: Option<IncomingCall>,
     pub group_calls: HashMap<GroupId, GroupCallInfo>,
-    /// Peers, die gerade über einen gemeinsamen Freund verbunden sind.
+    /// Peers that are currently connected through a mutual friend.
     relayed: HashMap<PeerId, PeerId>,
-    /// Laufende/abgeschlossene Suche nach einem kurzen Code.
+    /// Running/finished search for a short code.
     pub find: Option<FindState>,
     pub own_addrs: Vec<String>,
     pub port: u16,
@@ -248,7 +248,7 @@ pub struct Core {
     pub toasts: Vec<Toast>,
     pending_acks: HashMap<u64, (ChatKey, Instant)>,
     outgoing_files: HashMap<u64, OutgoingFile>,
-    /// Eingehende Dateien: (Absender, ID) -> Chat.
+    /// Incoming files: (sender, ID) -> chat.
     incoming_files: HashMap<(PeerId, u64), ChatKey>,
     pub my_avatar_rev: u64,
     rev: u64,
@@ -313,23 +313,23 @@ impl Core {
         let _ = self.audio_tx.send(AudioCmd::Tone(tone, self.store.config.settings.output_device.clone()));
     }
 
-    // ------------------------------------------------------------ Abfragen
+    // ------------------------------------------------------------ queries
 
     pub fn my_name(&self) -> &str {
         &self.store.config.name
     }
 
-    /// "Erreichbar" = es besteht gerade eine verschlüsselte Verbindung.
+    /// "Available" = an encrypted connection currently exists.
     pub fn is_available(&self, id: &PeerId) -> bool {
         self.live.contains_key(id)
     }
 
-    /// Läuft die Verbindung über einen gemeinsamen Freund? Liefert dessen ID.
+    /// Does the connection run through a mutual friend? Returns that friend's ID.
     pub fn relayed_via(&self, id: &PeerId) -> Option<PeerId> {
         self.relayed.get(id).copied()
     }
 
-    /// Schutz vor Nachahmern: Gibt es schon einen ANDEREN Freund mit diesem Namen?
+    /// Protection against impersonators: is there already ANOTHER friend with this name?
     pub fn name_clash(&self, id: &PeerId, name: &str) -> Option<String> {
         let n = name.trim().to_lowercase();
         if n.is_empty() {
@@ -344,7 +344,7 @@ impl Core {
             .map(|f| f.display_name().to_string())
     }
 
-    /// Anzeigename: eigener Spitzname > Name des Freundes > Name aus Gruppe/Verbindung > Kurz-ID.
+    /// Display name: own nickname > friend's name > name from group/connection > short ID.
     pub fn display_name(&self, id: &PeerId) -> String {
         if id == &self.me {
             return self.store.config.name.clone();
@@ -370,7 +370,7 @@ impl Core {
         trf!("Unbekannt ({})", "Unknown ({})", id.short())
     }
 
-    /// Der Name, den die Person selbst gewählt hat (für ausgegraute Platzhalter).
+    /// The name the person chose themselves (for greyed-out placeholders).
     pub fn their_name(&self, id: &PeerId) -> String {
         if let Some(l) = self.live.get(id) {
             if !l.name.is_empty() {
@@ -385,13 +385,13 @@ impl Core {
     }
 
     pub fn friend_code(&self) -> String {
-        // die wichtigsten Adressen genügen – so bleibt der Code kurz
+        // the most important addresses are enough – this keeps the code short
         let addrs = self.own_addrs.iter().take(6).cloned().collect();
         FriendCode { id: self.me, name: self.store.config.name.clone(), addrs }.encode()
     }
 
-    /// Einladungstext zum Verschicken: kurzer Code zum Merken plus langer Code,
-    /// der auch ohne gemeinsame Freunde funktioniert (enthält die Adressen).
+    /// Invitation text to send: short code to remember plus the long code,
+    /// which also works without mutual friends (contains the addresses).
     pub fn invite_text(&self) -> String {
         let short = self.me.short_code();
         let code = self.friend_code();
@@ -401,7 +401,7 @@ impl Core {
         )
     }
 
-    /// Sucht nach einem kurzen Code (im lokalen Netz und über Freunde).
+    /// Searches for a short code (on the local network and through friends).
     pub fn start_find(&mut self, code: u64) {
         let query: u64 = rand::random();
         self.find = Some(FindState::Searching { query, code, since: Instant::now() });
@@ -424,9 +424,9 @@ impl Core {
         g.members.iter().filter(|m| m.id == self.me || self.is_available(&m.id)).count()
     }
 
-    // ------------------------------------------------------------ Kontakte
+    // ------------------------------------------------------------ contacts
 
-    /// Teilt dem Netzwerk mit, wen es anwählen bzw. verbunden lassen soll.
+    /// Tells the network whom to dial and whom to keep connected.
     pub fn sync_contacts(&self) {
         let mut map: HashMap<PeerId, Vec<String>> = HashMap::new();
         for f in &self.store.config.friends {
@@ -447,7 +447,7 @@ impl Core {
         self.store.config.groups.iter().any(|g| g.has_member(id))
     }
 
-    // ------------------------------------------------------------ Profil
+    // ------------------------------------------------------------ profile
 
     pub fn set_name(&mut self, name: &str) {
         let name = clean_name(name);
@@ -465,16 +465,16 @@ impl Core {
         let _ = self.net.send(NetCmd::SetProfile { name: self.store.config.name.clone(), avatar: self.store.avatar.clone() });
     }
 
-    // ------------------------------------------------------------ Freunde
+    // ------------------------------------------------------------ friends
 
-    /// Prüft einen Freundescode und liefert den darin enthaltenen Namen.
+    /// Checks a friend code and returns the name it contains.
     pub fn preview_code(&self, code: &str) -> Result<FriendCode, String> {
         let c = FriendCode::decode(code).ok_or_else(|| tr!("Ungültiger Freundescode", "Invalid friend code").to_string())?;
         self.check_new_friend(&c)?;
         Ok(c)
     }
 
-    /// Darf diese Person als Freund hinzugefügt werden?
+    /// May this person be added as a friend?
     pub fn check_new_friend(&self, c: &FriendCode) -> Result<(), String> {
         if c.id == self.me {
             return Err(tr!("Das ist dein eigener Code", "That is your own code").into());
@@ -489,11 +489,11 @@ impl Core {
         Ok(())
     }
 
-    /// Fügt eine Person hinzu, die per Einladung oder kurzem Code gefunden wurde.
+    /// Adds a person found via invitation or short code.
     pub fn add_friend_code(&mut self, c: FriendCode, nickname: &str) -> Result<(), String> {
         self.check_new_friend(&c)?;
         self.find = None;
-        // Hat die Person uns bereits angefragt? Dann direkt annehmen.
+        // Has the person already sent us a request? Then accept right away.
         if self.requests.iter().any(|r| r.id == c.id) {
             self.accept_request(c.id, nickname);
             return Ok(());
@@ -583,7 +583,7 @@ impl Core {
         }
     }
 
-    // ------------------------------------------------------------ Chats
+    // ------------------------------------------------------------ chats
 
     pub fn select(&mut self, key: Option<ChatKey>) {
         self.selected = key;
@@ -675,7 +675,7 @@ impl Core {
         }
     }
 
-    // ------------------------------------------------------------ Gruppen
+    // ------------------------------------------------------------ groups
 
     fn member_info(&self, id: &PeerId) -> MemberInfo {
         if id == &self.me {
@@ -797,7 +797,7 @@ impl Core {
                 return;
             }
         }
-        // Zeitstempel weit in der Zukunft würden die Gruppe für immer "einfrieren".
+        // Timestamps far in the future would "freeze" the group forever.
         if g.version > now_ms() + 24 * 3600 * 1000 {
             return;
         }
@@ -805,7 +805,7 @@ impl Core {
         let gid = g.id;
         match self.store.config.group(&gid).cloned() {
             None => {
-                // Neue Gruppen nur von Freunden – Fremde dürfen uns nirgends hinzufügen.
+                // New groups only from friends – strangers may not add us anywhere.
                 if !me_in || !g.has_member(&from) || !self.is_friend(&from) {
                     return;
                 }
@@ -819,13 +819,13 @@ impl Core {
                 self.toast(trf!("Du wurdest zur Gruppe „{name}“ hinzugefügt", "You were added to the group “{name}”"), ToastKind::Info);
             }
             Some(local) => {
-                // Nur aktuelle Mitglieder dürfen die Gruppe ändern.
+                // Only current members may change the group.
                 if !local.has_member(&from) {
                     return;
                 }
                 if g.version > local.version {
                     if !me_in {
-                        // Wir sind nicht (mehr) Mitglied
+                        // We are not (or no longer) a member
                         self.store.config.groups.retain(|x| x.id != gid);
                         self.store.save();
                         self.chats.remove(&ChatKey::Group(gid));
@@ -870,7 +870,7 @@ impl Core {
         }
     }
 
-    // ------------------------------------------------------------ Anrufe
+    // ------------------------------------------------------------ calls
 
     fn start_audio(&self) {
         let s = &self.store.config.settings;
@@ -1068,7 +1068,7 @@ impl Core {
         self.audio.deafened.store(d, Ordering::Relaxed);
     }
 
-    /// Person hat einen Anruf verlassen (oder ist offline gegangen).
+    /// A person left a call (or went offline).
     fn on_call_leave(&mut self, peer: PeerId, call_id: Option<u64>) {
         let matches_id = |id: u64| call_id.map(|c| c == id).unwrap_or(true);
 
@@ -1124,9 +1124,9 @@ impl Core {
         self.update_net_call();
     }
 
-    // ------------------------------------------------------------ Dateien
+    // ------------------------------------------------------------ files
 
-    /// Empfänger einer Datei/Nachricht in diesem Chat, die gerade erreichbar sind.
+    /// Recipients of a file/message in this chat that are currently available.
     fn reachable_recipients(&self, key: ChatKey) -> Vec<PeerId> {
         match key {
             ChatKey::Direct(p) => {
@@ -1201,7 +1201,7 @@ impl Core {
             .as_mut()
     }
 
-    /// Eingehende Datei annehmen und unter `path` speichern.
+    /// Accept an incoming file and save it to `path`.
     pub fn accept_file(&mut self, peer: PeerId, file_id: u64, path: PathBuf) {
         let Some(key) = self.incoming_files.get(&(peer, file_id)).copied() else { return };
         let available = self.is_available(&peer);
@@ -1224,7 +1224,7 @@ impl Core {
         self.send(peer, Wire::FileAccept { file_id });
     }
 
-    /// Eingehende Datei ablehnen bzw. laufenden Empfang abbrechen.
+    /// Decline an incoming file or cancel a running download.
     pub fn decline_file(&mut self, peer: PeerId, file_id: u64) {
         let Some(key) = self.incoming_files.remove(&(peer, file_id)) else { return };
         self.send(peer, Wire::FileCancel { file_id });
@@ -1235,7 +1235,7 @@ impl Core {
         }
     }
 
-    /// Eigenes Angebot zurückziehen bzw. laufende Übertragung abbrechen.
+    /// Withdraw our own offer or cancel a running transfer.
     pub fn cancel_outgoing(&mut self, file_id: u64) {
         let Some(o) = self.outgoing_files.remove(&file_id) else { return };
         for t in &o.targets {
@@ -1266,7 +1266,7 @@ impl Core {
         let key = group_id.map(ChatKey::Group).unwrap_or(ChatKey::Direct(peer));
         let state = if image { FileState::Transferring } else { FileState::Offered };
         if image {
-            // Bilder werden sofort geladen und nur im Speicher gehalten.
+            // Images are loaded right away and only kept in memory.
             let _ = self.net.send(NetCmd::ReceiveFile { peer, file_id, size, dest: FileDest::Memory });
             self.send(peer, Wire::FileAccept { file_id });
         }
@@ -1293,7 +1293,7 @@ impl Core {
         }
     }
 
-    /// Gegenseite hat abgelehnt bzw. abgebrochen.
+    /// The other side declined or cancelled.
     fn on_file_cancel(&mut self, peer: PeerId, file_id: u64) {
         if let Some(key) = self.incoming_files.remove(&(peer, file_id)) {
             let _ = self.net.send(NetCmd::CancelFile { peer, file_id });
@@ -1316,7 +1316,7 @@ impl Core {
         self.finish_outgoing_target(file_id, Err(reason.into()), !was_active);
     }
 
-    /// Ein Empfänger einer ausgehenden Datei ist fertig (oder gescheitert).
+    /// A recipient of an outgoing file is done (or failed).
     fn finish_outgoing_target(&mut self, file_id: u64, result: Result<(), String>, declined: bool) {
         let Some(o) = self.outgoing_files.get_mut(&file_id) else { return };
         match result {
@@ -1393,7 +1393,7 @@ impl Core {
         self.trim_image_memory();
     }
 
-    /// Person ist offline gegangen: offene Angebote verfallen.
+    /// A person went offline: open offers expire.
     fn files_peer_gone(&mut self, peer: PeerId) {
         let offers: Vec<(u64, ChatKey)> = self.incoming_files.iter().filter(|((p, _), _)| *p == peer).map(|((_, id), k)| (*id, *k)).collect();
         for (file_id, key) in offers {
@@ -1420,7 +1420,7 @@ impl Core {
         }
     }
 
-    /// Hält den Speicher für Bilder begrenzt (älteste zuerst freigeben).
+    /// Keeps image memory bounded (releases the oldest first).
     fn trim_image_memory(&mut self) {
         let mut all: Vec<(u64, &mut Attachment)> = Vec::new();
         for chat in self.chats.values_mut() {
@@ -1443,7 +1443,7 @@ impl Core {
         }
     }
 
-    // ------------------------------------------------------------ Bildschirmübertragung
+    // ------------------------------------------------------------ screen sharing
 
     fn call_members(&self) -> Vec<PeerId> {
         self.call.as_ref().map(|c| c.participants.iter().copied().collect()).unwrap_or_default()
@@ -1498,7 +1498,7 @@ impl Core {
         self.update_net_screen();
     }
 
-    /// Fremde Übertragung ansehen oder ausblenden.
+    /// Watch or hide someone else's stream.
     pub fn set_watch(&mut self, peer: PeerId, watch: bool) {
         let Some(call) = self.call.as_mut() else { return };
         if !call.streams.contains_key(&peer) {
@@ -1515,14 +1515,14 @@ impl Core {
         self.send(peer, Wire::ScreenWatch { call_id, watch });
     }
 
-    /// Aufräumen, wenn der Anruf endet.
+    /// Clean up when the call ends.
     fn screen_call_ended(&mut self) {
         self.screen.stop_capture();
         self.screen.forget_all();
         self.update_net_screen();
     }
 
-    /// Eine Person ist dem Anruf beigetreten: läuft unsere Übertragung, bekommt sie Bescheid.
+    /// A person joined the call: if we are sharing, they are told.
     fn screen_member_joined(&mut self, peer: PeerId) {
         let Some(call) = &self.call else { return };
         if let Some(s) = call.my_share {
@@ -1596,7 +1596,7 @@ impl Core {
         }
     }
 
-    // ------------------------------------------------------------ Ereignisse
+    // ------------------------------------------------------------ events
 
     pub fn handle(&mut self, ev: NetEvent) {
         match ev {
@@ -1623,7 +1623,7 @@ impl Core {
                     }
                     Some(FindState::Found { query: q, code, mut person }) if q == query => {
                         if person.id == id {
-                            // dieselbe Person über einen weiteren Weg: Name/Adressen ergänzen
+                            // the same person via another path: complete name/addresses
                             if person.name.is_empty() {
                                 person.name = name;
                             }
@@ -1650,7 +1650,7 @@ impl Core {
                 self.relayed.remove(&peer);
                 self.on_call_leave(peer, None);
                 self.files_peer_gone(peer);
-                // Ausstehende Nachrichten an diese Person gelten als nicht zugestellt
+                // pending messages to this person count as not delivered
                 let failed: Vec<(u64, ChatKey)> = self
                     .pending_acks
                     .iter()
@@ -1881,7 +1881,7 @@ impl Core {
             Wire::FileAccept { file_id } => self.on_file_accept(peer, file_id),
             Wire::FileCancel { file_id } => self.on_file_cancel(peer, file_id),
             m @ (Wire::ScreenStart { .. } | Wire::ScreenStop { .. } | Wire::ScreenWatch { .. }) => self.on_screen_msg(peer, m),
-            // Netzwerk-interne Nachrichten
+            // network-internal messages
             _ => {}
         }
     }
@@ -1913,7 +1913,7 @@ impl Core {
         self.tone(Some(Tone::Incoming));
     }
 
-    /// Regelmäßige Aufgaben (Timeouts). Gibt `true` zurück, wenn sich etwas geändert hat.
+    /// Periodic tasks (timeouts). Returns `true` if something changed.
     pub fn tick(&mut self) -> bool {
         let mut changed = false;
         let expired: Vec<(u64, ChatKey)> = self
@@ -1944,7 +1944,7 @@ impl Core {
             self.push_system(key, trf!("Verpasster Anruf von {n}", "Missed call from {n}"));
             changed = true;
         }
-        // Bildschirmaufnahme ist gescheitert (z. B. Wayland, Sperrbildschirm)?
+        // Screen capture failed (e.g. Wayland, lock screen)?
         let share_broken = matches!(&self.call, Some(c) if c.my_share.is_some()) && !self.screen.is_capturing();
         if share_broken {
             let err = self.screen.error.lock().clone();

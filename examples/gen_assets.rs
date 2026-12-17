@@ -1,12 +1,12 @@
-//! Erzeugt alle Bild-Assets von EasyTalk prozedural (keine fremden Grafiken).
+//! Generates all of EasyTalk's image assets procedurally (no third-party graphics).
 //!
-//! Aufruf:  cargo run --example gen_assets
+//! Usage:  cargo run --example gen_assets
 //!
-//! Schreibt nach `assets/`:
-//!   icon.png            – App-Icon 256x256
-//!   icon.ico            – Windows-Icon (16 … 256 px)
-//!   avatar_default.png  – Standard-Profilbild (Person ist available, hat aber kein eigenes Bild)
-//!   avatar_offline.png  – Standard-Profilbild für Personen, die offline sind
+//! Writes to `assets/`:
+//!   icon.png            – app icon 256x256
+//!   icon.ico            – Windows icon (16 … 256 px)
+//!   avatar_default.png  – default profile picture (person is available but has no picture of their own)
+//!   avatar_offline.png  – default profile picture for people who are offline
 
 use std::fs;
 use std::path::Path;
@@ -24,8 +24,8 @@ impl Canvas {
         Self { w, h, px: vec![[0.0; 4]; w * h] }
     }
 
-    /// Füllt eine Form, beschrieben durch eine Signed-Distance-Function in Pixeln.
-    /// `soft` > 0 erzeugt weiche Kanten (für Schatten).
+    /// Fills a shape described by a signed distance function in pixels.
+    /// `soft` > 0 creates soft edges (for shadows).
     fn fill(&mut self, sdf: impl Fn(f32, f32) -> f32, color: impl Fn(f32, f32) -> Rgba, soft: f32) {
         for y in 0..self.h {
             for x in 0..self.w {
@@ -91,7 +91,7 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     ]
 }
 
-// ---------- Signed distance functions (Pixel-Einheiten) ----------
+// ---------- signed distance functions (pixel units) ----------
 
 fn sd_circle(x: f32, y: f32, cx: f32, cy: f32, r: f32) -> f32 {
     ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() - r
@@ -113,7 +113,7 @@ fn sd_capsule(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32, r: f32) -> f32
     (dx * dx + dy * dy).sqrt() - r
 }
 
-/// Signed distance zu einem (beliebigen) Polygon.
+/// Signed distance to an (arbitrary) polygon.
 fn sd_polygon(x: f32, y: f32, v: &[(f32, f32)]) -> f32 {
     let n = v.len();
     let mut d = f32::MAX;
@@ -136,22 +136,22 @@ fn sd_polygon(x: f32, y: f32, v: &[(f32, f32)]) -> f32 {
     s * d.sqrt()
 }
 
-// ---------- Motive ----------
+// ---------- motifs ----------
 
-/// App-Icon: Verlaufs-Kachel mit Sprechblase und Sprach-Wellenform.
+/// App icon: gradient tile with a speech bubble and a voice waveform.
 fn draw_icon(size: usize) -> Canvas {
     let s = size as f32 / 256.0;
     let mut c = Canvas::new(size, size);
     let top = hex(0x4f7cff, 1.0);
     let bottom = hex(0x8b5cf6, 1.0);
 
-    // Hintergrund-Kachel
+    // background tile
     c.fill(
         |x, y| sd_round_rect(x, y, 128.0 * s, 128.0 * s, 120.0 * s, 120.0 * s, 54.0 * s),
         |x, y| mix(top, bottom, (x + y) / (512.0 * s)),
         0.0,
     );
-    // Glanz oben
+    // gloss at the top
     c.fill(
         |x, y| {
             sd_round_rect(x, y, 128.0 * s, 128.0 * s, 120.0 * s, 120.0 * s, 54.0 * s)
@@ -170,14 +170,14 @@ fn draw_icon(size: usize) -> Canvas {
         );
         body.min(tail)
     };
-    // Schatten
+    // shadow
     if size >= 48 {
         c.fill(|x, y| bubble(x, y - 7.0 * s), |_, _| [0.08, 0.05, 0.25, 0.35], 9.0 * s);
     }
-    // Sprechblase
+    // speech bubble
     c.fill(bubble, |_, _| [1.0, 1.0, 1.0, 1.0], 0.0);
 
-    // Wellenform
+    // waveform
     let bars: [(f32, f32); 5] = [(-48.0, 12.0), (-24.0, 27.0), (0.0, 38.0), (24.0, 27.0), (48.0, 12.0)];
     let bar_r = if size <= 24 { 9.0 } else { 8.0 };
     for (dx, hh) in bars {
@@ -191,15 +191,15 @@ fn draw_icon(size: usize) -> Canvas {
     c
 }
 
-/// Personen-Silhouette in einem Kreis.
+/// Person silhouette in a circle.
 fn draw_avatar(size: usize, bg_a: Rgba, bg_b: Rgba, fg: Rgba) -> Canvas {
     let s = size as f32 / 128.0;
     let mut c = Canvas::new(size, size);
     let circle = move |x: f32, y: f32| sd_circle(x, y, 64.0 * s, 64.0 * s, 64.0 * s);
     c.fill(circle, |x, y| mix(bg_a, bg_b, (x + y) / (256.0 * s)), 0.0);
-    // Kopf
+    // head
     c.fill(|x, y| sd_circle(x, y, 64.0 * s, 51.0 * s, 22.0 * s), |_, _| fg, 0.0);
-    // Oberkörper (am Avatar-Kreis abgeschnitten)
+    // upper body (clipped by the avatar circle)
     c.fill(
         |x, y| sd_circle(x, y, 64.0 * s, 130.0 * s, 47.0 * s).max(circle(x, y)),
         |_, _| fg,
@@ -246,5 +246,5 @@ fn main() {
     let avatar_offline = draw_avatar(128, hex(0x5d626e, 1.0), hex(0x4a4e58, 1.0), hex(0x9a9fab, 1.0));
     fs::write(dir.join("avatar_offline.png"), avatar_offline.to_png()).unwrap();
 
-    println!("Assets geschrieben nach {}", dir.display());
+    println!("Assets written to {}", dir.display());
 }

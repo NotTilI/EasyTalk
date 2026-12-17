@@ -1,8 +1,8 @@
-//! Audio: Mikrofon-Aufnahme, Mischen der Gesprächspartner, Wiedergabe und
-//! synthetisch erzeugte Klingeltöne (keine Sound-Dateien nötig).
+//! Audio: microphone capture, mixing the call partners, playback and
+//! synthesized ringtones (no sound files needed).
 //!
-//! Intern wird mit 16 kHz Mono gearbeitet. Ein Paket = 20 ms = 320 Samples,
-//! komprimiert mit G.711 µ-law (8 Bit pro Sample, 16 kB/s).
+//! Internally 16 kHz mono is used. One packet = 20 ms = 320 samples,
+//! compressed with G.711 µ-law (8 bits per sample, 16 kB/s).
 
 use crate::identity::PeerId;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 pub const RATE: u32 = 16_000;
 pub const FRAME: usize = 320;
 
-/// Puffergrenzen pro Gesprächspartner (in Samples bei 16 kHz).
+/// Buffer limits per call partner (in samples at 16 kHz).
 const PREBUFFER: usize = 960; // 60 ms
 const MAX_BUFFER: usize = 4_800; // 300 ms
 const TRIM_TO: usize = 1_600; // 100 ms
@@ -84,7 +84,7 @@ impl Mixer {
                 None => p.primed = false,
             }
         }
-        // weiches Begrenzen statt hartem Clipping
+        // soft limiting instead of hard clipping
         if sum.abs() > 0.9 {
             sum.signum() * (0.9 + (sum.abs() - 0.9).tanh() * 0.1)
         } else {
@@ -93,7 +93,7 @@ impl Mixer {
     }
 }
 
-/// Wird zwischen Netzwerk, Audio-Thread und UI geteilt.
+/// Shared between network, audio thread and UI.
 pub struct AudioShared {
     mixer: Mutex<Mixer>,
     pub muted: AtomicBool,
@@ -117,7 +117,7 @@ impl Default for AudioShared {
 }
 
 impl AudioShared {
-    /// Empfangene Audiodaten eines Gesprächspartners einspeisen.
+    /// Feed received audio data of a call partner.
     pub fn push_remote(&self, peer: PeerId, data: &[u8]) {
         if data.len() > FRAME * 4 {
             return;
@@ -151,7 +151,7 @@ impl AudioShared {
         self.mixer.lock().peers.clear();
     }
 
-    /// Spricht die Person gerade?
+    /// Is the person speaking right now?
     pub fn is_speaking(&self, peer: &PeerId) -> bool {
         let mixer = self.mixer.lock();
         mixer
@@ -179,20 +179,20 @@ fn rms(s: &[f32]) -> f32 {
     (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt()
 }
 
-// ---------------------------------------------------------------- Töne
+// ---------------------------------------------------------------- tones
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
-    /// Eingehender Anruf
+    /// Incoming call
     Incoming,
-    /// Ausgehender Anruf (Freizeichen)
+    /// Outgoing call (ringback tone)
     Outgoing,
-    /// Kurzer Hinweis bei neuer Nachricht (einmalig)
+    /// Short notice for a new message (once)
     Message,
 }
 
 impl Tone {
-    /// Erzeugt das Sample zum Zeitpunkt `t` (Sekunden).
+    /// Produces the sample at time `t` (seconds).
     fn sample(self, t: f32) -> f32 {
         fn note(t: f32, start: f32, len: f32, freq: f32) -> f32 {
             let x = t - start;
@@ -222,7 +222,7 @@ impl Tone {
     }
 }
 
-// ---------------------------------------------------------------- Audio-Thread
+// ---------------------------------------------------------------- audio thread
 
 pub enum AudioCmd {
     StartCall { input: Option<String>, output: Option<String> },
@@ -232,7 +232,7 @@ pub enum AudioCmd {
     Quit,
 }
 
-/// Wird mit jedem fertig kodierten 20-ms-Paket aufgerufen.
+/// Called with every finished, encoded 20 ms packet.
 pub type FrameSink = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
 pub fn spawn_audio_thread(shared: Arc<AudioShared>, sink: FrameSink) -> Sender<AudioCmd> {
@@ -255,7 +255,7 @@ fn audio_thread(rx: Receiver<AudioCmd>, shared: Arc<AudioShared>, sink: FrameSin
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
             Err(_) => break,
         };
-        // Einmalige Töne nach dem Abspielen wieder schließen.
+        // close one-shot tones again after playing.
         if let Some((_, Tone::Message, started)) = &tone_stream {
             if started.elapsed() > Duration::from_millis(600) {
                 tone_stream = None;
@@ -300,7 +300,7 @@ fn audio_thread(rx: Receiver<AudioCmd>, shared: Arc<AudioShared>, sink: FrameSin
                         }
                     }) {
                         Ok(stream) => tone_stream = Some((stream, tone, Instant::now())),
-                        Err(e) => eprintln!("Ton konnte nicht abgespielt werden: {e}"),
+                        Err(e) => eprintln!("could not play tone: {e}"),
                     }
                 } else {
                     tone_stream = None;
@@ -345,7 +345,7 @@ fn start_call_streams(
     input: Option<&str>,
     output: Option<&str>,
 ) -> Result<(cpal::Stream, cpal::Stream), String> {
-    // Wiedergabe: Mixer (16 kHz) -> Gerätesamplerate
+    // playback: mixer (16 kHz) -> device sample rate
     let out_shared = shared.clone();
     let mut prev = 0.0f32;
     let mut next = 0.0f32;
@@ -353,8 +353,8 @@ fn start_call_streams(
     let mut pending: VecDeque<f32> = VecDeque::new();
     let out_stream = open_output(host, output, move |buf: &mut [f32], rate: u32| {
         let step = RATE as f32 / rate as f32;
-        // benötigte Anzahl 16-kHz-Samples berechnen und unter einem Lock holen;
-        // Überschuss bleibt für den nächsten Callback in `pending`.
+        // compute the number of 16 kHz samples needed and fetch them under one lock;
+        // the surplus stays in `pending` for the next callback.
         let needed = (buf.len() as f32 * step + frac).ceil() as usize + 1;
         if pending.len() < needed {
             let mut mixer = out_shared.mixer.lock();
@@ -374,13 +374,13 @@ fn start_call_streams(
         }
     })?;
 
-    // Aufnahme: Gerät -> 16 kHz Mono -> 20-ms-Pakete
+    // capture: device -> 16 kHz mono -> 20 ms packets
     let device = find_device(host, input, true).ok_or_else(|| crate::tr!("Kein Mikrofon gefunden", "No microphone found").to_string())?;
     let config = device.default_input_config().map_err(|e| crate::trf!("Mikrofon: {e}", "Microphone: {e}"))?;
     let channels = config.channels() as usize;
     let in_rate = config.sample_rate().0;
     let mut capture = Capture::new(in_rate, shared.clone(), sink.clone());
-    let err_fn = |e| eprintln!("Audio-Eingabefehler: {e}");
+    let err_fn = |e| eprintln!("audio input error: {e}");
     let stream_config: cpal::StreamConfig = config.clone().into();
 
     fn build<T>(
@@ -425,7 +425,7 @@ fn start_call_streams(
     Ok((in_stream, out_stream))
 }
 
-/// Öffnet einen Ausgabestream; `fill` bekommt einen Mono-Puffer und die Samplerate.
+/// Opens an output stream; `fill` gets a mono buffer and the sample rate.
 fn open_output(
     host: &cpal::Host,
     name: Option<&str>,
@@ -436,7 +436,7 @@ fn open_output(
     let channels = config.channels() as usize;
     let rate = config.sample_rate().0;
     let cfg: cpal::StreamConfig = config.clone().into();
-    let err_fn = |e| eprintln!("Audio-Ausgabefehler: {e}");
+    let err_fn = |e| eprintln!("audio output error: {e}");
 
     fn build<T>(
         device: &cpal::Device,
@@ -480,7 +480,7 @@ fn open_output(
     Ok(stream)
 }
 
-/// Biquad-Tiefpass (RBJ), verhindert Aliasing beim Heruntertakten auf 16 kHz.
+/// Biquad low-pass (RBJ), prevents aliasing when downsampling to 16 kHz.
 struct LowPass {
     b0: f32,
     b1: f32,
@@ -522,7 +522,7 @@ impl LowPass {
     }
 }
 
-/// Wandelt Mikrofon-Samples in 16-kHz-Pakete um.
+/// Converts microphone samples into 16 kHz packets.
 struct Capture {
     step: f32,
     t: f32,
@@ -591,7 +591,7 @@ mod tests {
         for &s in &[0i16, 1, -1, 100, -100, 1000, -1000, 12345, -12345, 32767, -32768] {
             let d = ulaw_decode(ulaw_encode(s));
             let err = (d as i32 - s as i32).abs();
-            // µ-law ist verlustbehaftet; Fehler wächst mit der Amplitude
+            // µ-law is lossy; the error grows with the amplitude
             assert!(err <= (s as i32).abs() / 16 + 16, "s={s} d={d}");
         }
     }
@@ -602,7 +602,7 @@ mod tests {
         let peer = PeerId([7; 32]);
         let frame = vec![ulaw_encode(8000); FRAME];
         shared.push_remote(peer, &frame);
-        // noch nicht genug vorgepuffert -> Stille
+        // not enough pre-buffered yet -> silence
         assert_eq!(shared.mixer.lock().next_sample(), 0.0);
         for _ in 0..20 {
             shared.push_remote(peer, &frame);
@@ -625,7 +625,7 @@ mod tests {
         for i in 0..48_000 {
             cap.push((i as f32 * 0.05).sin() * 0.5);
         }
-        // 1 Sekunde Audio = 50 Pakete à 20 ms
+        // 1 second of audio = 50 packets of 20 ms
         let n = *count.lock();
         assert!((49..=51).contains(&n), "n={n}");
     }
