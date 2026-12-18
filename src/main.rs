@@ -139,8 +139,8 @@ fn main() -> eframe::Result<()> {
         if matches!(loaded, Loaded::ForeignReplaced) {
             c.toast(
                 tr!(
-                    "Die gespeicherte Identität stammt von einem anderen PC und wurde nicht übernommen. Es wurde ein neues Konto erstellt.",
-                    "The stored identity came from another PC and was not used. A new account was created."
+                    "Das gespeicherte Konto gehört zu einem anderen PC. Es wurde ein neues Konto erstellt.",
+                    "The stored account belongs to another PC. A new account was created."
                 ),
                 ToastKind::Error,
             );

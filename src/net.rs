@@ -393,8 +393,8 @@ async fn run(
         None => {
             inner.emit(NetEvent::Status(
                 tr!(
-                    "Konnte keinen Port öffnen – eingehende Verbindungen nicht möglich",
-                    "Could not open a port – incoming connections are not possible"
+                    "Port konnte nicht geöffnet werden. Eingehende Verbindungen sind nicht möglich.",
+                    "Could not open a port. Incoming connections are not possible."
                 )
                 .into(),
             ));
@@ -1825,8 +1825,8 @@ async fn upnp_task(inner: Arc<Inner>, port: u16) {
                 let _ = inner.internal.send(Internal::External(ip));
                 if !reported {
                     inner.emit(NetEvent::Status(trf!(
-                        "UPnP aktiv: Port {port} am Router geöffnet (öffentliche IP {ip})",
-                        "UPnP active: port {port} opened on the router (public IP {ip})"
+                        "UPnP aktiv: Port {port} geöffnet (öffentliche IP {ip})",
+                        "UPnP active: port {port} open (public IP {ip})"
                     )));
                     reported = true;
                 }
@@ -1834,8 +1834,8 @@ async fn upnp_task(inner: Arc<Inner>, port: u16) {
             Ok(Err(e)) => {
                 if !reported {
                     inner.emit(NetEvent::Status(trf!(
-                        "UPnP nicht verfügbar ({e}) – Verbindungen laufen dann über Hole-Punching oder gemeinsame Freunde",
-                        "UPnP unavailable ({e}) – connections will use hole punching or mutual friends"
+                        "UPnP nicht verfügbar ({e})",
+                        "UPnP unavailable ({e})"
                     )));
                     reported = true;
                 }

@@ -230,8 +230,8 @@ pub fn install(rel: &Release, progress: &AtomicU64) -> Result<PathBuf, String> {
 
 fn no_write_access(e: &std::io::Error) -> String {
     trf!(
-        "Update nicht möglich: Der Ordner von EasyTalk ist schreibgeschützt ({e}). Lade die neue Version manuell von GitHub herunter.",
-        "Update not possible: the EasyTalk folder is write-protected ({e}). Download the new version manually from GitHub."
+        "Update nicht möglich: Keine Schreibrechte im Programmordner ({e}). Bitte lade die neue Version von GitHub herunter.",
+        "Update not possible: no write access to the program folder ({e}). Please download the new version from GitHub."
     )
 }
 

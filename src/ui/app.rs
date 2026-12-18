@@ -345,8 +345,8 @@ impl App {
             dialog_title(ui, tr!("Update verfügbar", "Update available"), pal);
             ui.label(
                 RichText::new(trf!(
-                    "EasyTalk {} ist da (du hast {}). Möchtest du jetzt aktualisieren?",
-                    "EasyTalk {} is available (you have {}). Do you want to update now?",
+                    "Version {} ist verfügbar. Installiert ist Version {}.",
+                    "Version {} is available. You have version {}.",
                     rel.version,
                     crate::update::current_version()
                 ))
@@ -409,10 +409,10 @@ impl App {
         let t = text.trim();
         // short code only in exactly this form (XXXXX-XXXXX), otherwise too many false hits
         if t.len() == 11 && t.as_bytes()[5] == b'-' && offer_valid(core, t) {
-            self.clip_offer = Some((t.to_string(), trf!("Code {t} kopiert – jetzt hinzufügen?", "Code {t} copied – add now?")));
+            self.clip_offer = Some((t.to_string(), trf!("Code {t} aus der Zwischenablage", "Code {t} from the clipboard")));
         } else if let Ok(c) = core.preview_code(&text) {
             let name = if c.name.is_empty() { trf!("Unbekannt ({})", "Unknown ({})", c.id.short()) } else { c.name };
-            self.clip_offer = Some((text, trf!("{name} hat dir den Code geschickt.", "{name} sent you their code.")));
+            self.clip_offer = Some((text, trf!("Einladung von {name}", "Invitation from {name}")));
         }
     }
 
@@ -522,7 +522,7 @@ impl App {
                 let name = if req.name.is_empty() { trf!("Unbekannt ({})", "Unknown ({})", req.id.short()) } else { req.name.clone() };
                 paint_row_content(ui, rect, pal, |p, r| {
                     widgets::paint_avatar(p, r, tex, Self::presence(core, &req.id), false, pal.bg_sidebar, pal);
-                }, &name, tr!("möchte befreundet sein", "wants to be friends"), pal.text_weak, 66.0);
+                }, &name, tr!("Freundschaftsanfrage", "Friend request"), pal.text_weak, 66.0);
                 let hovered = resp.hovered();
                 let y = rect.center().y;
                 if row_icon(ui, egui::pos2(rect.right() - 50.0, y), Icon::Check, pal.available, pal, tr!("Annehmen", "Accept")).clicked() || (hovered && resp.clicked()) {
@@ -616,15 +616,6 @@ impl App {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new(tr!("Noch keine Freunde", "No friends yet")).strong().color(pal.text_weak));
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(tr!(
-                        "Sag deinen Code einem Freund oder schicke ihm deine Einladung. Er klickt auf „Freund hinzufügen“ und gibt den Code ein.",
-                        "Tell a friend your code or send them your invitation. They click “Add friend” and enter the code."
-                    ))
-                    .size(12.5)
-                    .color(pal.text_faint),
-                );
                 ui.add_space(8.0);
                 if widgets::secondary_button(ui, tr!("Einladung kopieren", "Copy invitation"), pal).clicked() {
                     acts.push(Action::CopyCode);
@@ -740,15 +731,6 @@ impl App {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new(tr!("Noch keine Chats", "No chats yet")).strong().color(pal.text_weak));
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(tr!(
-                        "Öffne einen Freund unter „Freunde“ oder erstelle eine Gruppe.",
-                        "Open a friend under “Friends” or create a group."
-                    ))
-                    .size(12.5)
-                    .color(pal.text_faint),
-                );
             });
         }
     }
@@ -829,12 +811,12 @@ impl App {
             let (r, _) = ui.allocate_exact_size(vec2(96.0, 96.0), Sense::hover());
             ui.painter().image(self.logo.id(), r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
             ui.add_space(14.0);
-            ui.label(RichText::new(trf!("Hallo, {}!", "Hello, {}!", core.my_name())).size(24.0).strong().color(pal.text));
+            ui.label(RichText::new(trf!("Willkommen, {}", "Welcome, {}", core.my_name())).size(24.0).strong().color(pal.text));
             ui.add_space(10.0);
-            ui.label(RichText::new(tr!("Dein Code", "Your code")).size(12.0).color(pal.text_faint));
+            ui.label(RichText::new(tr!("Dein Freundescode", "Your friend code")).size(12.0).color(pal.text_faint));
             let code = ui
                 .add(egui::Label::new(RichText::new(core.me.short_code()).monospace().size(26.0).strong().color(pal.accent)).sense(Sense::click()))
-                .on_hover_text(tr!("Klicken zum Kopieren", "Click to copy"))
+                .on_hover_text(tr!("Zum Kopieren klicken", "Click to copy"))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if code.clicked() {
                 acts.push(Action::CopyShortCode);
@@ -1001,7 +983,7 @@ impl App {
                 CallPhase::Active => {
                     let d = call.connected_at.map(|t| fmt_duration(t.elapsed())).unwrap_or_default();
                     if call.group.is_some() && call.participants.is_empty() {
-                        trf!("{d} · Warte auf andere …", "{d} · Waiting for others …")
+                        trf!("{d} · Warten auf Teilnehmer …", "{d} · Waiting for participants …")
                     } else {
                         d
                     }
@@ -1061,7 +1043,7 @@ impl App {
                 } else if can_share {
                     (Icon::Screen, tr!("Bildschirm teilen", "Share screen"))
                 } else {
-                    (Icon::Screen, tr!("Bildschirm teilen (sobald jemand im Anruf ist)", "Share screen (once someone has joined)"))
+                    (Icon::Screen, tr!("Bildschirm teilen (verfügbar, sobald jemand beigetreten ist)", "Share screen (available once someone has joined)"))
                 };
                 let r = ui.add_enabled_ui(sharing || can_share, |ui| icons::round_button(ui, icon, 48.0, fill, hover, fg, tip)).inner;
                 if r.clicked() {
@@ -1073,7 +1055,7 @@ impl App {
             });
             if let Some(err) = core.audio.error.lock().clone() {
                 ui.add_space(6.0);
-                ui.label(RichText::new(trf!("Audio-Problem: {err}", "Audio problem: {err}")).size(12.0).color(pal.danger));
+                ui.label(RichText::new(trf!("Audiofehler: {err}", "Audio error: {err}")).size(12.0).color(pal.danger));
             }
         });
     }
@@ -1166,7 +1148,7 @@ impl App {
                 egui::Image::new((t.id(), size)).corner_radius(8).paint_at(ui, rect);
             }
             None => {
-                painter.text(rect.center(), Align2::CENTER_CENTER, tr!("Warte auf Bild …", "Waiting for picture …"), FontId::proportional(14.0), Color32::from_gray(200));
+                painter.text(rect.center(), Align2::CENTER_CENTER, tr!("Warten auf Übertragung …", "Waiting for stream …"), FontId::proportional(14.0), Color32::from_gray(200));
             }
         }
         if resp.double_clicked() {
@@ -1209,7 +1191,7 @@ impl App {
             acts.push(Action::View(Viewer::Stream(focus)));
         }
         if let Some(p) = focus {
-            if overlay_button(Icon::Close, tr!("Ausblenden (spart Bandbreite)", "Hide (saves bandwidth)"), "hide") {
+            if overlay_button(Icon::Close, tr!("Ausblenden", "Hide"), "hide") {
                 acts.push(Action::Watch(p, false));
             }
         }
@@ -1354,11 +1336,11 @@ impl App {
                             }
                             match m.status {
                                 MsgStatus::Sending => {
-                                    ui.label(RichText::new(tr!("wird zugestellt …", "sending …")).size(11.0).color(pal.text_faint));
+                                    ui.label(RichText::new(tr!("Wird gesendet …", "Sending …")).size(11.0).color(pal.text_faint));
                                 }
                                 MsgStatus::Failed => {
                                     ui.label(
-                                        RichText::new(tr!("Nicht zugestellt – Empfänger war nicht erreichbar", "Not delivered – recipient was not available"))
+                                        RichText::new(tr!("Nicht zugestellt – Empfänger nicht erreichbar", "Not delivered – recipient not available"))
                                             .size(11.0)
                                             .color(pal.danger),
                                     );
@@ -1413,7 +1395,7 @@ impl App {
                     }
                     if mine {
                         if matches!(a.state, FileState::Waiting | FileState::Transferring) {
-                            ui.label(RichText::new(trf!("wird gesendet … {pct} %", "sending … {pct} %")).size(11.0).color(pal.text_faint));
+                            ui.label(RichText::new(trf!("Wird gesendet … {pct} %", "Sending … {pct} %")).size(11.0).color(pal.text_faint));
                         } else if a.state == FileState::Failed {
                             let e = a.error.clone().unwrap_or_else(|| tr!("Nicht zugestellt", "Not delivered").into());
                             ui.label(RichText::new(e).size(11.0).color(pal.danger));
@@ -1431,7 +1413,7 @@ impl App {
                 });
                 return;
             } else if a.state == FileState::Done {
-                ui.label(RichText::new(tr!("Bild nicht mehr im Speicher", "Image no longer in memory")).size(12.0).italics().color(pal.text_faint));
+                ui.label(RichText::new(tr!("Bild nicht mehr verfügbar", "Image no longer available")).size(12.0).italics().color(pal.text_faint));
                 return;
             }
         }
@@ -1469,8 +1451,8 @@ impl App {
                     ui.add(
                         egui::Label::new(
                             RichText::new(tr!(
-                                "Achtung: Dieser Dateityp kann Programme ausführen. Nur öffnen, wenn du dem Absender vertraust.",
-                                "Warning: this file type can run programs. Only open it if you trust the sender."
+                                "Dieser Dateityp kann Programme ausführen. Öffne ihn nur, wenn du dem Absender vertraust.",
+                                "This file type can run programs. Only open it if you trust the sender."
                             ))
                             .size(11.5)
                             .color(pal.danger),
@@ -1513,7 +1495,7 @@ impl App {
             ChatKey::Direct(p) => {
                 let n = core.display_name(&p);
                 if !core.is_friend(&p) {
-                    (trf!("Warte, bis {n} deine Anfrage annimmt …", "Waiting for {n} to accept your request …"), false)
+                    (trf!("Freundschaftsanfrage an {n} ausstehend", "Friend request to {n} pending"), false)
                 } else if core.is_available(&p) {
                     (trf!("Nachricht an {n}", "Message {n}"), true)
                 } else {
@@ -1664,23 +1646,15 @@ impl App {
         let modal = egui::Modal::new(Id::new("dialog")).frame(frame).show(ctx, |ui| {
             ui.set_width(400.0);
             let keep_hint = tr!(
-                "Leer lassen, um den Namen zu verwenden, den die Person selbst gewählt hat.",
-                "Leave empty to use the name the person chose themselves."
+                "Leer lassen, um den eigenen Namen der Person zu verwenden.",
+                "Leave empty to use the person's own name."
             );
             match dialog {
                 Dialog::AddFriend { code, nickname } => {
                     dialog_title(ui, tr!("Freund hinzufügen", "Add friend"), pal);
-                    ui.label(
-                        RichText::new(tr!(
-                            "Gib den Code deines Freundes ein (z. B. K7F2Q-9XM4T) oder füge seine Einladung ein.",
-                            "Enter your friend's code (e.g. K7F2Q-9XM4T) or paste their invitation."
-                        ))
-                        .size(12.5)
-                        .color(pal.text_weak),
-                    );
-                    ui.add_space(10.0);
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        field_label(ui, "Code", pal);
+                        field_label(ui, tr!("Freundescode oder Einladung", "Friend code or invitation"), pal);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui.small_button(tr!("Einfügen", "Paste")).clicked() {
                                 if let Some(t) = read_clipboard() {
@@ -1693,7 +1667,6 @@ impl App {
                         TextEdit::multiline(code)
                             .desired_rows(1)
                             .desired_width(f32::INFINITY)
-                            .hint_text("K7F2Q-9XM4T")
                             .font(egui::TextStyle::Monospace)
                             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter)),
                     );
@@ -1704,7 +1677,7 @@ impl App {
                         AddInput::Long => match core.preview_code(code) {
                             Ok(c) => {
                                 let who = if c.name.is_empty() { c.id.short() } else { c.name.clone() };
-                                ui.label(RichText::new(trf!("Code von {who} erkannt (ID {})", "Code from {who} detected (ID {})", c.id.short())).size(12.0).color(pal.available));
+                                ui.label(RichText::new(trf!("Erkannt: {who} (ID {})", "Recognized: {who} (ID {})", c.id.short())).size(12.0).color(pal.available));
                                 Some(c)
                             }
                             Err(e) => {
@@ -1738,7 +1711,7 @@ impl App {
                 }
                 Dialog::AcceptRequest { id, nickname, their } => {
                     dialog_title(ui, tr!("Freundschaftsanfrage annehmen", "Accept friend request"), pal);
-                    ui.label(RichText::new(trf!("{their} möchte mit dir befreundet sein.", "{their} wants to be your friend.")).color(pal.text_weak));
+                    ui.label(RichText::new(trf!("{their} hat dir eine Freundschaftsanfrage gesendet.", "{their} sent you a friend request.")).color(pal.text_weak));
                     ui.label(RichText::new(trf!("ID: {}", "ID: {}", id.short())).size(11.5).color(pal.text_faint));
                     clash_warning(ui, core, id, their, pal);
                     ui.add_space(10.0);
@@ -1764,14 +1737,14 @@ impl App {
                 Dialog::RemoveFriend { id } => {
                     dialog_title(ui, tr!("Freund entfernen", "Remove friend"), pal);
                     let n = core.display_name(id);
-                    ui.label(RichText::new(trf!("Möchtest du {n} wirklich als Freund entfernen?", "Do you really want to remove {n} as a friend?")).color(pal.text_weak));
+                    ui.label(RichText::new(trf!("{n} aus der Freundesliste entfernen?", "Remove {n} from your friends?")).color(pal.text_weak));
                     let id = *id;
                     danger_buttons(ui, pal, tr!("Entfernen", "Remove"), acts, Action::RemoveFriend(id));
                 }
                 Dialog::CreateGroup { name, selected } => {
                     dialog_title(ui, tr!("Gruppe erstellen", "Create group"), pal);
                     field_label(ui, tr!("Gruppenname", "Group name"), pal);
-                    ui.add(TextEdit::singleline(name).hint_text(tr!("z. B. Spieleabend", "e.g. Game night")).desired_width(f32::INFINITY).char_limit(crate::util::MAX_NAME_LEN));
+                    ui.add(TextEdit::singleline(name).desired_width(f32::INFINITY).char_limit(crate::util::MAX_NAME_LEN));
                     ui.add_space(8.0);
                     field_label(ui, tr!("Freunde auswählen", "Select friends"), pal);
                     friend_picker(ui, core, selected, &[], pal);
@@ -1801,7 +1774,7 @@ impl App {
                 Dialog::LeaveGroup { group } => {
                     dialog_title(ui, tr!("Gruppe verlassen", "Leave group"), pal);
                     let n = core.store.config.group(group).map(|g| g.name.clone()).unwrap_or_default();
-                    ui.label(RichText::new(trf!("Möchtest du „{n}“ wirklich verlassen?", "Do you really want to leave “{n}”?")).color(pal.text_weak));
+                    ui.label(RichText::new(trf!("Gruppe „{n}“ verlassen?", "Leave the group “{n}”?")).color(pal.text_weak));
                     let g = *group;
                     danger_buttons(ui, pal, tr!("Verlassen", "Leave"), acts, Action::LeaveGroup(g));
                 }
@@ -1870,18 +1843,6 @@ impl App {
                                     ui.selectable_value(fps, f, format!("{f} FPS"));
                                 }
                             });
-                            ui.add_space(8.0);
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(tr!(
-                                        "Mehr Qualität und FPS brauchen mehr Bandbreite und Rechenleistung. Reicht die Verbindung nicht, lässt EasyTalk automatisch Bilder aus.",
-                                        "Higher quality and FPS need more bandwidth and CPU. If the connection can't keep up, EasyTalk skips frames automatically."
-                                    ))
-                                    .size(11.5)
-                                    .color(pal.text_faint),
-                                )
-                                .wrap(),
-                            );
                             let (m, q, f) = (list[*sel].clone(), *quality, *fps);
                             dialog_buttons(ui, pal, tr!("Übertragung starten", "Start sharing"), true, acts, move || Action::StartShare(m, q, f), false);
                         }
@@ -1904,7 +1865,7 @@ impl App {
                 ui.painter().image(self.logo.id(), r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                 ui.add_space(8.0);
                 ui.label(RichText::new(tr!("Willkommen bei EasyTalk", "Welcome to EasyTalk")).size(21.0).strong().color(pal.text));
-                ui.label(RichText::new(tr!("Wie sollen dich deine Freunde sehen?", "How should your friends see you?")).color(pal.text_weak));
+                ui.label(RichText::new(tr!("Profil einrichten", "Set up your profile")).color(pal.text_weak));
                 ui.add_space(14.0);
                 let resp = widgets::avatar(ui, my_tex, 84.0, Presence::None, false, pal.bg_card, pal).on_hover_text(tr!("Profilbild wählen", "Choose profile picture"));
                 if resp.hovered() {
@@ -1915,7 +1876,7 @@ impl App {
                     acts.push(Action::PickAvatar);
                 }
                 ui.label(
-                    RichText::new(tr!("Profilbild (optional) – klicke auf das Bild", "Profile picture (optional) – click the image"))
+                    RichText::new(tr!("Profilbild (optional)", "Profile picture (optional)"))
                         .size(11.5)
                         .color(pal.text_faint),
                 );
@@ -1924,7 +1885,6 @@ impl App {
             field_label(ui, tr!("Dein Name", "Your name"), pal);
             let r = ui.add(
                 TextEdit::singleline(&mut self.onboarding_name)
-                    .hint_text(tr!("z. B. Alex", "e.g. Alex"))
                     .desired_width(f32::INFINITY)
                     .char_limit(crate::util::MAX_NAME_LEN),
             );
@@ -1941,7 +1901,7 @@ impl App {
                 if ui
                     .add_sized(
                         [ui.available_width(), 38.0],
-                        egui::Button::new(RichText::new(tr!("Los geht's", "Let's go")).color(pal.on_accent).strong()).fill(pal.accent).corner_radius(8),
+                        egui::Button::new(RichText::new(tr!("Weiter", "Continue")).color(pal.on_accent).strong()).fill(pal.accent).corner_radius(8),
                     )
                     .clicked()
                     || (enter && ok)
@@ -2084,7 +2044,7 @@ impl App {
                 let c = core.me.short_code();
                 self.clip_checked = c.clone();
                 ctx.copy_text(c);
-                core.toast(tr!("Dein Code wurde kopiert", "Your code was copied"), ToastKind::Success);
+                core.toast(tr!("Freundescode kopiert", "Friend code copied"), ToastKind::Success);
             }
             Action::OpenSettings => {
                 self.devices = core.list_audio_devices();
@@ -2120,7 +2080,7 @@ impl App {
                 // don't offer our own invitation as "detected" right away
                 self.clip_checked = text.clone();
                 ctx.copy_text(text);
-                core.toast(tr!("Einladung kopiert – schicke sie an deine Freunde", "Invitation copied – send it to your friends"), ToastKind::Success);
+                core.toast(tr!("Einladung kopiert", "Invitation copied"), ToastKind::Success);
             }
             Action::PickAvatar => {
                 if self.file_rx.is_none() {
@@ -2506,7 +2466,7 @@ fn short_code_status(ui: &mut Ui, core: &Core, bits: u64, pal: &Palette, acts: &
             FindState::Searching { .. } => {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0));
-                    ui.label(RichText::new(tr!("Suche … (in deinem Netzwerk und über deine Freunde)", "Searching … (on your network and through your friends)")).size(12.0).color(pal.text_weak));
+                    ui.label(RichText::new(tr!("Suche …", "Searching …")).size(12.0).color(pal.text_weak));
                 });
                 ui.ctx().request_repaint_after(Duration::from_millis(100));
                 None
@@ -2526,8 +2486,8 @@ fn short_code_status(ui: &mut Ui, core: &Core, bits: u64, pal: &Palette, acts: &
                 err(
                     ui,
                     tr!(
-                        "Nicht gefunden. Ohne Server klappt die Suche, wenn die Person EasyTalk gerade offen hat und ihr im selben Netzwerk seid oder einen gemeinsamen Freund habt. Sonst bitte sie um ihre Einladung (die enthält ihre Adresse).",
-                        "Not found. Without a server, the search works if the person has EasyTalk open and you are on the same network or share a friend. Otherwise ask them for their invitation (it contains their address)."
+                        "Kein Treffer. Die Person muss online sein und sich im selben Netzwerk befinden oder einen gemeinsamen Freund haben. Alternativ kannst du ihre Einladung verwenden.",
+                        "No match. The person must be online and on the same network or share a friend with you. Alternatively, use their invitation."
                     )
                     .into(),
                 );
@@ -2540,8 +2500,8 @@ fn short_code_status(ui: &mut Ui, core: &Core, bits: u64, pal: &Palette, acts: &
                 err(
                     ui,
                     tr!(
-                        "Zu diesem Code haben sich mehrere Personen gemeldet. Zur Sicherheit bitte die Einladung (langer Code) verwenden.",
-                        "Several people answered for this code. For safety, please use the invitation (long code)."
+                        "Mehrere Treffer für diesen Code. Bitte verwende die Einladung.",
+                        "Multiple matches for this code. Please use the invitation instead."
                     )
                     .into(),
                 );
@@ -2566,8 +2526,8 @@ fn clash_warning(ui: &mut Ui, core: &Core, id: &PeerId, name: &str, pal: &Palett
         Frame::NONE.fill(pal.danger.gamma_multiply(0.15)).corner_radius(6).inner_margin(Margin::same(8)).show(ui, |ui| {
             ui.label(
                 RichText::new(trf!(
-                    "Achtung: Du hast schon einen Freund namens „{existing}“. Das hier ist eine andere Person (andere ID). Prüfe, ob die Anfrage wirklich echt ist.",
-                    "Warning: you already have a friend called “{existing}”. This is a different person (different ID). Make sure this request is genuine."
+                    "Du hast bereits einen Freund namens „{existing}“ mit einer anderen ID. Prüfe, ob die Anfrage echt ist.",
+                    "You already have a friend named “{existing}” with a different ID. Make sure this request is genuine."
                 ))
                 .size(12.0)
                 .color(pal.danger),
@@ -2696,7 +2656,7 @@ fn friend_picker(ui: &mut Ui, core: &Core, selected: &mut BTreeSet<PeerId>, excl
         .collect();
     friends.sort_by_key(|f| f.display_name().to_lowercase());
     if friends.is_empty() {
-        ui.label(RichText::new(tr!("Keine (weiteren) Freunde verfügbar.", "No (more) friends available.")).color(pal.text_faint));
+        ui.label(RichText::new(tr!("Keine Freunde zum Hinzufügen", "No friends to add")).color(pal.text_faint));
         return;
     }
     Frame::NONE.fill(pal.bg_input).corner_radius(8).inner_margin(Margin::same(6)).show(ui, |ui| {
@@ -2804,17 +2764,12 @@ fn general_settings(
             acts.push(Action::RemoveAvatar);
         }
     });
-    ui.label(
-        RichText::new(tr!("Dein Profilbild sehen Freunde, solange du erreichbar bist.", "Friends see your profile picture while you are available."))
-            .size(11.5)
-            .color(pal.text_faint),
-    );
     ui.add_space(6.0);
     field_label(ui, "Name", pal);
     ui.add(TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY).char_limit(crate::util::MAX_NAME_LEN));
 
     ui.add_space(8.0);
-    widgets::section_label(ui, tr!("Dein Code", "Your code"), pal);
+    widgets::section_label(ui, tr!("Freundescode", "Friend code"), pal);
     ui.horizontal(|ui| {
         ui.label(RichText::new(core.me.short_code()).monospace().size(22.0).strong().color(pal.text));
         ui.add_space(8.0);
@@ -2825,14 +2780,6 @@ fn general_settings(
             acts.push(Action::CopyCode);
         }
     });
-    ui.label(
-        RichText::new(tr!(
-            "Sag deinen Freunden diesen Code. Die Einladung enthält zusätzlich deine Adresse – damit klappt es auch, wenn ihr noch keinen gemeinsamen Freund habt.",
-            "Tell your friends this code. The invitation also contains your address – that works even if you don't share a friend yet."
-        ))
-        .size(11.5)
-        .color(pal.text_faint),
-    );
 
     ui.add_space(8.0);
     widgets::section_label(ui, tr!("Darstellung", "Appearance"), pal);
@@ -2855,7 +2802,6 @@ fn general_settings(
     ui.checkbox(&mut d.sounds, tr!("Ton bei neuen Nachrichten und Anfragen", "Sound for new messages and requests"));
     device_combo(ui, tr!("Mikrofon", "Microphone"), &mut d.input, &devices.0);
     device_combo(ui, tr!("Lautsprecher", "Speaker"), &mut d.output, &devices.1);
-    ui.label(RichText::new(tr!("Tipp: Mit Kopfhörern gibt es kein Echo.", "Tip: use headphones to avoid echo.")).size(11.5).color(pal.text_faint));
 }
 
 fn advanced_settings(ui: &mut Ui, core: &Core, d: &mut SettingsDraft, pal: &Palette) {
@@ -2881,8 +2827,8 @@ fn advanced_settings(ui: &mut Ui, core: &Core, d: &mut SettingsDraft, pal: &Pale
         ui.add(TextEdit::singleline(&mut d.port).desired_width(70.0));
         ui.label(RichText::new(trf!("aktiv: {}", "active: {}", core.port)).size(11.5).color(pal.text_faint));
     });
-    field_label(ui, tr!("Feste Adresse (optional, z. B. DynDNS-Name)", "Fixed address (optional, e.g. DynDNS name)"), pal);
-    ui.add(TextEdit::singleline(&mut d.extra).hint_text("meinname.dyndns.org:47800").desired_width(f32::INFINITY));
+    field_label(ui, tr!("Feste Adresse (optional)", "Fixed address (optional)"), pal);
+    ui.add(TextEdit::singleline(&mut d.extra).hint_text(tr!("Host:Port", "Host:port")).desired_width(f32::INFINITY));
     note(ui, tr!("Änderungen in diesem Bereich werden nach einem Neustart aktiv.", "Changes in this section take effect after a restart."));
 
     ui.add_space(8.0);
@@ -2895,23 +2841,23 @@ fn advanced_settings(ui: &mut Ui, core: &Core, d: &mut SettingsDraft, pal: &Pale
     }
     let relayed = core.live.keys().filter(|p| core.relayed_via(p).is_some()).count();
     if relayed > 0 {
-        note(ui, &trf!("{relayed} Verbindung(en) laufen über gemeinsame Freunde.", "{relayed} connection(s) run through mutual friends."));
+        note(ui, &trf!("Weitergeleitete Verbindungen: {relayed}", "Relayed connections: {relayed}"));
     }
 
     ui.add_space(8.0);
     widgets::section_label(ui, tr!("Konto", "Account"), pal);
-    ui.label(RichText::new(trf!("Deine ID: {}", "Your ID: {}", core.me.to_b58())).monospace().size(11.0).color(pal.text_weak));
-    field_label(ui, tr!("Langer Freundescode (mit Adressen)", "Long friend code (with addresses)"), pal);
+    ui.add(egui::Label::new(RichText::new(trf!("Deine ID: {}", "Your ID: {}", core.me.to_b58())).monospace().size(11.0).color(pal.text_weak)).selectable(true));
+    field_label(ui, tr!("Einladungscode", "Invitation code"), pal);
     let long = core.friend_code();
     Frame::NONE.fill(pal.bg_input).corner_radius(8).inner_margin(Margin::same(8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(&long).monospace().size(10.5).color(pal.text_weak)).wrap());
+        ui.add(egui::Label::new(RichText::new(&long).monospace().size(10.5).color(pal.text_weak)).wrap().selectable(true));
     });
     note(
         ui,
         tr!(
-            "Dieses Konto gehört zu diesem PC – eine kopierte Kontodatei funktioniert auf anderen Geräten nicht.",
-            "This account belongs to this PC – a copied account file does not work on other devices."
+            "Dieses Konto ist an diesen PC gebunden.",
+            "This account is bound to this PC."
         ),
     );
 }

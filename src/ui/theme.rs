@@ -144,5 +144,7 @@ pub fn apply(ctx: &egui::Context, theme: ThemeChoice) {
         s.spacing.interact_size.y = 30.0;
         s.spacing.scroll.bar_width = 6.0;
         s.spacing.scroll.floating = true;
+        // labels are not selectable by default; message text opts in explicitly
+        s.interaction.selectable_labels = false;
     });
 }

@@ -396,8 +396,8 @@ impl Core {
         let short = self.me.short_code();
         let code = self.friend_code();
         trf!(
-            "Schreib mir bei EasyTalk! Mein Code: {short}\nKlicke in EasyTalk auf „Freund hinzufügen“ und gib den Code ein – oder kopiere diese ganze Nachricht:\n{code}",
-            "Chat with me on EasyTalk! My code: {short}\nClick “Add friend” in EasyTalk and enter the code – or copy this whole message:\n{code}"
+            "Füge mich in EasyTalk hinzu.\nFreundescode: {short}\nEinladung: {code}",
+            "Add me on EasyTalk.\nFriend code: {short}\nInvitation: {code}"
         )
     }
 
@@ -629,7 +629,7 @@ impl Core {
         match key {
             ChatKey::Direct(p) => {
                 if !self.is_friend(&p) {
-                    self.toast(tr!("Nur an Freunde möglich", "Only possible with friends"), ToastKind::Error);
+                    self.toast(tr!("Nur mit Freunden möglich", "Only available for friends"), ToastKind::Error);
                     return;
                 }
                 let available = self.is_available(&p);
@@ -1638,8 +1638,8 @@ impl Core {
             }
             NetEvent::IdentityConflict => self.toast(
                 tr!(
-                    "Achtung: Dein Konto wird gerade auf einem anderen Gerät benutzt. Jemand hat deine Identität kopiert.",
-                    "Warning: your account is being used on another device. Someone has copied your identity."
+                    "Sicherheitswarnung: Dein Konto ist auf einem anderen Gerät aktiv.",
+                    "Security warning: your account is active on another device."
                 ),
                 ToastKind::Error,
             ),
