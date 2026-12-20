@@ -767,8 +767,125 @@ fn is_public(ip: &IpAddr) -> bool {
     }
 }
 
-/// Own addresses: manual address, public addresses seen by friends,
-/// UPnP IP, LAN IPs, global IPv6.
+/// Kind of an own IPv6 address, as reported by the operating system.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum V6Kind {
+    /// Stable address: stays the same as long as the network prefix does.
+    Stable,
+    /// Temporary privacy address: replaced about once a day.
+    Temporary,
+    /// Deprecated or not yet usable: about to disappear.
+    Unusable,
+}
+
+/// Global IPv6 addresses, best first: stable ones before temporary ones
+/// (a friend code with only temporary addresses stops working after a day),
+/// deprecated ones are left out. Unknown kinds keep their place in between.
+fn order_v6(addrs: Vec<Ipv6Addr>, kinds: &HashMap<Ipv6Addr, V6Kind>) -> Vec<Ipv6Addr> {
+    let mut ranked: Vec<(u8, Ipv6Addr)> = addrs
+        .into_iter()
+        .filter_map(|ip| match kinds.get(&ip) {
+            Some(V6Kind::Stable) => Some((0, ip)),
+            None => Some((1, ip)),
+            Some(V6Kind::Temporary) => Some((2, ip)),
+            Some(V6Kind::Unusable) => None,
+        })
+        .collect();
+    ranked.sort_by_key(|(r, _)| *r);
+    ranked.into_iter().map(|(_, ip)| ip).collect()
+}
+
+#[cfg(windows)]
+fn v6_kinds() -> HashMap<Ipv6Addr, V6Kind> {
+    use windows_sys::Win32::Foundation::ERROR_BUFFER_OVERFLOW;
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_FRIENDLY_NAME, GAA_FLAG_SKIP_MULTICAST,
+        IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::Networking::WinSock::{IpDadStatePreferred, IpSuffixOriginRandom, AF_INET6, SOCKADDR_IN6};
+    let mut out = HashMap::new();
+    let mut size: u32 = 32 * 1024;
+    for _ in 0..3 {
+        // u64 elements: the structures need 8-byte alignment
+        let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+        let first = buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
+        let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_FRIENDLY_NAME;
+        // SAFETY: the buffer is `size` bytes large and suitably aligned.
+        let r = unsafe { GetAdaptersAddresses(AF_INET6 as u32, flags, std::ptr::null(), first, &mut size) };
+        if r == ERROR_BUFFER_OVERFLOW {
+            continue;
+        }
+        if r != 0 {
+            break;
+        }
+        // SAFETY: on success the buffer holds linked lists written by Windows that
+        // only point into the buffer itself, which lives until the end of this block.
+        unsafe {
+            let mut a = first;
+            while !a.is_null() {
+                let mut u = (*a).FirstUnicastAddress;
+                while !u.is_null() {
+                    let sa = (*u).Address.lpSockaddr;
+                    if !sa.is_null() && (*sa).sa_family == AF_INET6 {
+                        let sin6 = &*(sa as *const SOCKADDR_IN6);
+                        let ip = Ipv6Addr::from(sin6.sin6_addr.u.Byte);
+                        let kind = if (*u).DadState != IpDadStatePreferred {
+                            V6Kind::Unusable
+                        } else if (*u).SuffixOrigin == IpSuffixOriginRandom {
+                            V6Kind::Temporary
+                        } else {
+                            V6Kind::Stable
+                        };
+                        out.insert(ip, kind);
+                    }
+                    u = (*u).Next;
+                }
+                a = (*a).Next;
+            }
+        }
+        break;
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn v6_kinds() -> HashMap<Ipv6Addr, V6Kind> {
+    std::fs::read_to_string("/proc/net/if_inet6").map(|t| parse_if_inet6(&t)).unwrap_or_default()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn v6_kinds() -> HashMap<Ipv6Addr, V6Kind> {
+    HashMap::new()
+}
+
+/// Parses /proc/net/if_inet6 ("address ifindex prefixlen scope flags name").
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn parse_if_inet6(text: &str) -> HashMap<Ipv6Addr, V6Kind> {
+    const TEMPORARY: u32 = 0x01;
+    const DADFAILED: u32 = 0x08;
+    const DEPRECATED: u32 = 0x20;
+    const TENTATIVE: u32 = 0x40;
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() < 5 || f[0].len() != 32 {
+            continue;
+        }
+        let (Ok(bits), Ok(flags)) = (u128::from_str_radix(f[0], 16), u32::from_str_radix(f[4], 16)) else { continue };
+        let kind = if flags & (DADFAILED | DEPRECATED | TENTATIVE) != 0 {
+            V6Kind::Unusable
+        } else if flags & TEMPORARY != 0 {
+            V6Kind::Temporary
+        } else {
+            V6Kind::Stable
+        };
+        out.insert(Ipv6Addr::from(bits), kind);
+    }
+    out
+}
+
+/// Own addresses, most useful first (friend codes only carry the first few):
+/// manual address, UPnP IP, global IPv6, public addresses seen by friends, LAN IPs.
 fn own_addrs(port: u16, external: Option<IpAddr>, extra: &str, reflexive: &[SocketAddr]) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     let extra = extra.trim();
@@ -787,27 +904,31 @@ fn own_addrs(port: u16, external: Option<IpAddr>, extra: &str, reflexive: &[Sock
     if let Some(ip) = external {
         v.push(SocketAddr::new(ip, port).to_string());
     }
-    for r in reflexive {
-        v.push(r.to_string());
-        // with port forwarding/UPnP our own port is usually open as well
-        v.push(SocketAddr::new(r.ip(), port).to_string());
-    }
+    let mut v4 = Vec::new();
+    let mut v6 = Vec::new();
     if let Ok(ifs) = if_addrs::get_if_addrs() {
-        let mut v4 = Vec::new();
-        let mut v6 = Vec::new();
         for i in ifs {
             if i.is_loopback() {
                 continue;
             }
             match i.ip() {
                 IpAddr::V4(ip) if !ip.is_link_local() && !ip.is_unspecified() => v4.push(SocketAddr::new(ip.into(), port).to_string()),
-                IpAddr::V6(ip) if (ip.segments()[0] & 0xe000) == 0x2000 => v6.push(SocketAddr::new(ip.into(), port).to_string()),
+                IpAddr::V6(ip) if (ip.segments()[0] & 0xe000) == 0x2000 => v6.push(ip),
                 _ => {}
             }
         }
-        v.extend(v4);
-        v.extend(v6.into_iter().take(2));
     }
+    if !v6.is_empty() {
+        for ip in order_v6(v6, &v6_kinds()).into_iter().take(2) {
+            v.push(SocketAddr::new(ip.into(), port).to_string());
+        }
+    }
+    for r in reflexive {
+        v.push(r.to_string());
+        // with port forwarding/UPnP our own port is usually open as well
+        v.push(SocketAddr::new(r.ip(), port).to_string());
+    }
+    v.extend(v4);
     let mut seen = HashSet::new();
     v.retain(|a| seen.insert(a.clone()));
     v.truncate(10);
@@ -850,9 +971,22 @@ async fn connect_from_port(target: SocketAddr, port: u16, wait: Duration) -> Opt
     tokio::time::timeout(wait, s.connect(target)).await.ok()?.ok()
 }
 
+/// How long an outgoing attempt waits for an answer. Attempts to public addresses
+/// wait longer: our SYN opens our own router's firewall for the other side, and
+/// if the other side dials us meanwhile (e.g. both added each other's invitation),
+/// the two attempts meet (TCP simultaneous open) even when both routers block
+/// incoming connections – as with most IPv6 home routers.
+fn dial_wait(target: &SocketAddr) -> Duration {
+    if is_public(&target.ip()) {
+        Duration::from_secs(12)
+    } else {
+        Duration::from_secs(4)
+    }
+}
+
 /// Prefers connecting from our own port, otherwise from any port.
 async fn connect_any(target: SocketAddr, port: u16) -> Option<TcpStream> {
-    let wait = Duration::from_secs(4);
+    let wait = dial_wait(&target);
     if port != 0 {
         let s = bound_socket(&target, port).ok();
         if let Some(s) = s {
@@ -885,7 +1019,9 @@ async fn dial(inner: Arc<Inner>, peer: PeerId, addrs: Vec<String>) {
     if let Some(s) = stream {
         let _ = s.set_nodelay(true);
         let remote = s.peer_addr().ok();
-        handle_conn(inner, s, Role::Initiator, Some(peer), remote, None).await;
+        // The other side may have dialed us at the same moment (simultaneous open):
+        // then both send the first handshake message, and the roles are sorted out.
+        handle_conn(inner, s, Role::Simultaneous, Some(peer), remote, None).await;
     }
 }
 
@@ -2115,6 +2251,56 @@ mod tests {
             q.ctrl.try_send(vec![0u8; 8]).unwrap();
         }
         assert!(matches!(q.ctrl.try_send(vec![0u8; 8]), Err(TrySendError::Full(_))));
+    }
+
+    #[test]
+    fn friend_code_prefers_stable_ipv6() {
+        let stable: Ipv6Addr = "2a02:8109:8315:bf00:fb74:43b3:76b1:1d8e".parse().unwrap();
+        let temp: Ipv6Addr = "2a02:8109:8315:bf00:edc3:74b:a3a3:eb7e".parse().unwrap();
+        let old: Ipv6Addr = "2a02:8109:8315:bf00:1111:2222:3333:4444".parse().unwrap();
+        let unknown: Ipv6Addr = "2a02:8109:8315:bf00::5".parse().unwrap();
+        let kinds = HashMap::from([(stable, V6Kind::Stable), (temp, V6Kind::Temporary), (old, V6Kind::Unusable)]);
+        // OS order: temporary first – the stable address must still come first
+        assert_eq!(order_v6(vec![temp, old, unknown, stable], &kinds), vec![stable, unknown, temp]);
+        // without any information the order stays as it is
+        assert_eq!(order_v6(vec![temp, stable], &HashMap::new()), vec![temp, stable]);
+    }
+
+    /// Shows what this machine would put into its friend code:
+    /// `cargo test print_own_addrs -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn print_own_addrs() {
+        println!("kinds: {:?}", v6_kinds());
+        println!("addrs: {:?}", own_addrs(47800, None, "", &[]));
+    }
+
+    #[test]
+    fn if_inet6_flags_are_read() {
+        let text = "\
+2a0281098315bf00fb7443b376b11d8e 02 40 00 00     eth0
+2a0281098315bf00edc3074ba3a3eb7e 02 40 00 01     eth0
+2a0281098315bf001111222233334444 02 40 00 21     eth0
+fe80000000000000fb7443b376b11d8e 02 40 20 80     eth0
+garbage";
+        let k = parse_if_inet6(text);
+        assert_eq!(k.get(&"2a02:8109:8315:bf00:fb74:43b3:76b1:1d8e".parse().unwrap()), Some(&V6Kind::Stable));
+        assert_eq!(k.get(&"2a02:8109:8315:bf00:edc3:74b:a3a3:eb7e".parse().unwrap()), Some(&V6Kind::Temporary));
+        assert_eq!(k.get(&"2a02:8109:8315:bf00:1111:2222:3333:4444".parse().unwrap()), Some(&V6Kind::Unusable));
+        assert_eq!(k.len(), 4);
+    }
+
+    #[test]
+    fn public_addresses_come_before_lan_addresses() {
+        let ext: IpAddr = "203.0.113.7".parse().unwrap();
+        let refl: Vec<SocketAddr> = vec!["198.51.100.1:5000".parse().unwrap(), "198.51.100.2:6000".parse().unwrap()];
+        let v = own_addrs(47800, Some(ext), "", &refl);
+        assert_eq!(v[0], "203.0.113.7:47800");
+        let first_private = v.iter().position(|a| !is_public(&a.parse::<SocketAddr>().unwrap().ip()));
+        let last_public = v.iter().rposition(|a| is_public(&a.parse::<SocketAddr>().unwrap().ip()));
+        if let (Some(p), Some(l)) = (first_private, last_public) {
+            assert!(l < p, "public addresses must come first: {v:?}");
+        }
     }
 
     /// Both sides connect simultaneously from their own port to the other's port

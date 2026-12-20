@@ -602,11 +602,25 @@ impl App {
         if !outgoing.is_empty() {
             widgets::section_label(ui, &trf!("Ausstehend — {}", "Pending — {}", outgoing.len()), pal);
             for f in &outgoing {
+                let reachable = core.is_available(&f.id);
                 let tex = self.peer_tex(&ctx, core, &f.id);
                 let (rect, _resp) = list_row(ui, 52.0, false, pal);
                 paint_row_content(ui, rect, pal, |p, r| {
                     widgets::paint_avatar(p, r, tex, Self::presence(core, &f.id), false, pal.bg_sidebar, pal);
-                }, f.display_name(), tr!("Anfrage gesendet", "Request sent"), pal.text_faint, 40.0);
+                }, f.display_name(), if reachable { tr!("Anfrage gesendet", "Request sent") } else { tr!("Nicht erreichbar", "Not reachable") }, pal.text_faint, 72.0);
+                // Not reachable: the other side does not know us yet. If they add our
+                // invitation too, both sides dial each other, which also gets through
+                // routers that block incoming connections.
+                if !reachable {
+                    let n = f.display_name();
+                    let tip = trf!(
+                        "Eigene Einladung kopieren – fügt {n} sie ebenfalls hinzu, verbindet ihr euch gegenseitig",
+                        "Copy your invitation – if {n} adds it as well, you connect to each other"
+                    );
+                    if row_icon(ui, egui::pos2(rect.right() - 52.0, rect.center().y), Icon::Copy, pal.text_weak, pal, &tip).clicked() {
+                        acts.push(Action::CopyCode);
+                    }
+                }
                 if row_icon(ui, egui::pos2(rect.right() - 20.0, rect.center().y), Icon::Close, pal.text_weak, pal, tr!("Anfrage zurückziehen", "Withdraw request")).clicked() {
                     acts.push(Action::RemoveFriend(f.id));
                 }
