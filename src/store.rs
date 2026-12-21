@@ -82,6 +82,12 @@ pub struct Settings {
     /// Check GitHub for a new version at startup.
     #[serde(default = "yes")]
     pub update_check: bool,
+    /// Start EasyTalk when the user logs in.
+    #[serde(default = "yes")]
+    pub autostart: bool,
+    /// Closing the window keeps EasyTalk running in the background (tray).
+    #[serde(default = "yes")]
+    pub background: bool,
 }
 
 fn default_port() -> u16 {
@@ -111,6 +117,8 @@ impl Default for Settings {
             screen_quality: crate::screen::Quality::Medium,
             screen_fps: 30,
             update_check: true,
+            autostart: true,
+            background: true,
         }
     }
 }

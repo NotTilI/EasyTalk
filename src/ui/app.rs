@@ -45,6 +45,8 @@ struct SettingsDraft {
     relay: bool,
     findable: bool,
     update_check: bool,
+    autostart: bool,
+    background: bool,
     extra: String,
     input: Option<String>,
     output: Option<String>,
@@ -131,6 +133,7 @@ enum Action {
 
 pub struct App {
     core: Arc<Mutex<Core>>,
+    bg: Arc<crate::background::Background>,
     tab: Tab,
     tex: TextureCache,
     default_avatar: TextureHandle,
@@ -255,11 +258,12 @@ fn available_label() -> &'static str {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, core: Arc<Mutex<Core>>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, core: Arc<Mutex<Core>>, bg: Arc<crate::background::Background>) -> Self {
         let ctx = &cc.egui_ctx;
         let load = |name: &str, bytes: &[u8]| widgets::load_texture(ctx, name, bytes).expect("embedded asset");
         Self {
             core,
+            bg,
             tab: Tab::Friends,
             tex: TextureCache::default(),
             default_avatar: load("avatar_default", crate::assets::AVATAR_DEFAULT),
@@ -2072,6 +2076,8 @@ impl App {
                     relay: s.relay,
                     findable: s.findable,
                     update_check: s.update_check,
+                    autostart: s.autostart,
+                    background: s.background,
                     extra: s.extra_addr.clone(),
                     input: s.input_device.clone(),
                     output: s.output_device.clone(),
@@ -2207,6 +2213,14 @@ impl App {
                 s.relay = d.relay;
                 s.findable = d.findable;
                 s.update_check = d.update_check;
+                if s.autostart != d.autostart {
+                    s.autostart = d.autostart;
+                    crate::background::set_autostart(d.autostart);
+                }
+                s.background = d.background;
+                if d.background {
+                    self.bg.start_tray();
+                }
                 s.extra_addr = d.extra.trim().to_string();
                 s.input_device = d.input;
                 s.output_device = d.output;
@@ -2308,6 +2322,12 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let core_arc = self.core.clone();
         let mut guard = core_arc.lock();
+        // Closing the window: keep running in the tray (if enabled and set up)
+        if ctx.input(|i| i.viewport().close_requested()) && guard.store.config.settings.background && !guard.my_name().is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.bg.start_tray();
+            self.bg.hide();
+        }
         guard.window_focused = ctx.input(|i| i.focused);
         // window became active (again): check the clipboard for a friend code
         if guard.window_focused && !self.was_focused && !guard.my_name().is_empty() {
@@ -2816,6 +2836,11 @@ fn general_settings(
     ui.checkbox(&mut d.sounds, tr!("Ton bei neuen Nachrichten und Anfragen", "Sound for new messages and requests"));
     device_combo(ui, tr!("Mikrofon", "Microphone"), &mut d.input, &devices.0);
     device_combo(ui, tr!("Lautsprecher", "Speaker"), &mut d.output, &devices.1);
+
+    ui.add_space(8.0);
+    widgets::section_label(ui, tr!("System", "System"), pal);
+    ui.checkbox(&mut d.autostart, tr!("Beim Anmelden automatisch starten", "Start automatically when signing in"));
+    ui.checkbox(&mut d.background, tr!("Beim Schließen im Hintergrund weiterlaufen", "Keep running in the background when closed"));
 }
 
 fn advanced_settings(ui: &mut Ui, core: &Core, d: &mut SettingsDraft, pal: &Palette) {

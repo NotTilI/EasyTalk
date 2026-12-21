@@ -4,6 +4,7 @@
 mod account;
 mod assets;
 mod audio;
+mod background;
 mod core;
 #[macro_use]
 mod i18n;
@@ -50,6 +51,7 @@ fn fatal(msg: &str) -> ! {
 fn main() -> eframe::Result<()> {
     update::cleanup();
     let after_update = std::env::args().any(|a| a == "--after-update");
+    let autostarted = std::env::args().any(|a| a == background::AUTOSTART_ARG);
     let profile = parse_profile();
     let dir = account::data_dir(profile.as_deref());
     if let Err(e) = account::ensure_dir(&dir) {
@@ -90,6 +92,12 @@ fn main() -> eframe::Result<()> {
         Err(e) => fatal(&trf!("Konto konnte nicht gespeichert werden: {e}", "Could not save the account: {e}")),
     };
     let settings = store.config.settings.clone();
+    // keep the autostart entry in line with the setting (also fixes a moved exe)
+    if profile.is_none() {
+        background::set_autostart(settings.autostart);
+    }
+    // started at login: stay in the tray until the user opens the window
+    let start_hidden = autostarted && settings.background && !store.config.name.is_empty();
 
     // repaint hook: set as soon as the window exists.
     let ctx_slot: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
@@ -133,6 +141,10 @@ fn main() -> eframe::Result<()> {
     };
 
     let core = Arc::new(Mutex::new(Core::new(identity.id, store, net_tx, audio_tx, audio_shared, screen_shared)));
+    let bg = background::Background::new(core.clone(), start_hidden);
+    if settings.background {
+        bg.start_tray();
+    }
     {
         let mut c = core.lock();
         c.sync_contacts();
@@ -151,18 +163,25 @@ fn main() -> eframe::Result<()> {
     {
         let core = core.clone();
         let wake = wake.clone();
+        let bg = bg.clone();
         std::thread::Builder::new()
             .name("events".into())
             .spawn(move || loop {
                 match ev_rx.recv_timeout(Duration::from_millis(500)) {
                     Ok(ev) => {
                         let mut c = core.lock();
+                        let ringing_before = c.incoming.is_some();
                         c.handle(ev);
                         while let Ok(ev) = ev_rx.try_recv() {
                             c.handle(ev);
                         }
                         c.tick();
+                        // incoming call while the window is closed: show it
+                        let ringing = !ringing_before && c.incoming.is_some();
                         drop(c);
+                        if ringing && bg.is_hidden() {
+                            bg.show();
+                        }
                         wake();
                     }
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -190,6 +209,9 @@ fn main() -> eframe::Result<()> {
     if let Some(icon) = icon {
         viewport = viewport.with_icon(Arc::new(icon));
     }
+    if start_hidden {
+        viewport = viewport.with_visible(false);
+    }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
 
     eframe::run_native(
@@ -197,7 +219,8 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             *ctx_slot.lock() = Some(cc.egui_ctx.clone());
-            let mut app = ui::App::new(cc, core);
+            bg.set_window(cc);
+            let mut app = ui::App::new(cc, core, bg);
             app.start_update_check();
             Ok(Box::new(app))
         }),
